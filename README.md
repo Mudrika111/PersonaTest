@@ -14,22 +14,6 @@ PersonaTest takes a URL and a task, such as *"buy a blue t-shirt in size M"*, an
 
 Each persona thinks aloud, rates its frustration at every step, and reports problems as it encounters them. The output is an HTML report with step-by-step screenshots, frustration curves, and a prioritised list of recommended fixes.
 
-## Contents
-
-- [Motivation](#motivation)
-- [Key features](#key-features)
-- [Screenshots](#screenshots)
-- [Architecture](#architecture)
-- [Getting started](#getting-started)
-- [Usage](#usage)
-- [Evaluation](#evaluation)
-- [Testing](#testing)
-- [Project structure](#project-structure)
-- [Implementation details](#implementation-details)
-- [Limitations](#limitations)
-- [Responsible use](#responsible-use)
-- [Roadmap](#roadmap)
-- [License](#license)
 
 ## Motivation
 
