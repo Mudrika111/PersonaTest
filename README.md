@@ -108,7 +108,7 @@ The control persona helps separate general problems from persona-specific ones: 
 ### Installation
 
 ```powershell
-git clone https://github.com/<your-username>/personatest.git
+git clone https://github.com/Mudrika111/PersonaTest.git
 cd personatest
 python -m venv .venv
 .venv\Scripts\activate
