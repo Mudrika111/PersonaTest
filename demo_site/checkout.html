@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout | Kapda Bazaar</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js"></script>
+</head>
+<body>
+<div id="header"></div>
+<main>
+  <div id="err"></div>
+  <h1>Consignee particulars</h1>
+  <div class="spacer">Order protected by Kapda Bazaar Assurance. Easy 7-day returns on unused items. Delivery in 4-6 working days. Prices include GST.</div>
+  <form class="form" onsubmit="placeOrder(event)" novalidate>
+    <input name="fullname" placeholder="Full name">
+    <input name="phone" placeholder="Mobile number">
+    <textarea name="address" rows="3" placeholder="Address"></textarea>
+    <input name="pincode" placeholder="Pincode">
+    <span class="hint">Mode of remittance</span>
+    <select name="mode">
+      <option value="">-- Select --</option>
+      <option value="cod">COD</option>
+      <option value="upi">UPI</option>
+      <option value="card">Card</option>
+    </select>
+    <button class="primary" type="submit">Execute order</button>
+  </form>
+</main>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product | Kapda Bazaar</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js"></script>
+</head>
+<body onload="initProduct()">
+<div id="header"></div>
+<main>
+  <div class="pd">
+    <div id="pic" class="bigpic"></div>
+    <div>
+      <h1 id="title"></h1>
+      <div id="price" style="font-size:22px"></div>
+      <p>Material: <span id="material"></span>. Regular fit. Machine wash cold.</p>
+      <div>Size</div>
+      <div class="sizes">
+        <div class="size" onclick="pickSize(this,'S')">S</div>
+        <div class="size" onclick="pickSize(this,'M')">M</div>
+        <div class="size" onclick="pickSize(this,'L')">L</div>
+        <div class="size" onclick="pickSize(this,'XL')">XL</div>
+      </div>
+      <button class="club" onclick="joinClub()">Join the Style Club &mdash; Free gifts!</button>
+      <div id="club-msg"></div>
+      <button class="add" onclick="addToBag()">Add to bag</button>
+    </div>
+  </div>
+</main>
+</body>
+</html>

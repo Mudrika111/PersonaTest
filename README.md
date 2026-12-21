@@ -1,0 +1,327 @@
+# PersonaTest
+
+**Automated usability testing with AI personas that navigate your website in a real browser and report where they get stuck.**
+
+## Overview
+
+PersonaTest takes a URL and a task, such as *"buy a blue t-shirt in size M"*, and has five simulated users attempt it in a real Chromium browser:
+
+- a 67-year-old first-time online shopper
+- a blind user who relies on a screen reader
+- an impatient student on a slow mobile connection
+- a Hindi speaker with basic English
+- an experienced online shopper (control persona)
+
+Each persona thinks aloud, rates its frustration at every step, and reports problems as it encounters them. The output is an HTML report with step-by-step screenshots, frustration curves, and a prioritised list of recommended fixes.
+
+## Contents
+
+- [Motivation](#motivation)
+- [Key features](#key-features)
+- [Screenshots](#screenshots)
+- [Architecture](#architecture)
+- [Getting started](#getting-started)
+- [Usage](#usage)
+- [Evaluation](#evaluation)
+- [Testing](#testing)
+- [Project structure](#project-structure)
+- [Implementation details](#implementation-details)
+- [Limitations](#limitations)
+- [Responsible use](#responsible-use)
+- [Roadmap](#roadmap)
+- [License](#license)
+
+## Motivation
+
+Automated tests verify that a site **works**: *does the Buy button submit the order?* They rarely verify that people can **use** it: *can a 67-year-old find the Buy button?* Usability testing with real participants is slow and expensive, so many small teams skip it, and accessibility is the area most often left out.
+
+PersonaTest provides an inexpensive first pass that runs in minutes. It is intended to complement, not replace, research with real users.
+
+## Key features
+
+- **Real browser sessions.** Personas interact with live pages through Playwright and Chromium, not with static HTML.
+- **Genuinely different perception.** Differences between personas are enforced by the browser layer, not just the prompt: the screen-reader persona receives no screenshots, and the mobile persona runs on a phone viewport with emulated slow 3G.
+- **Actionable reports.** Every session is replayed step by step, and findings from all personas are merged into a single prioritised list.
+- **Hosted or local models.** Run with the Claude API for the best results, or entirely offline with an open-source vision model through Ollama.
+- **Measurable accuracy.** A bundled demo shop with ten deliberately planted usability bugs, and an LLM-as-judge scoring pipeline, make detection rates quantifiable.
+
+## Screenshots
+
+### Session replay
+
+Each persona's session is replayed step by step: the screenshot it saw (with the element it used outlined in red), its reasoning, the action it took, the result, and its frustration level.
+
+![One persona's session in the report: screenshots, thoughts, actions and frustration per step](docs/images/report-session.png)
+
+### Demo shop with planted bugs
+
+The bundled test site, "Kapda Bazaar", contains ten deliberately planted usability bugs so that results can be scored. Left: a discount popup with an undersized close button (bug B7). Right: a product page on the mobile persona's phone.
+
+<p>
+  <img src="docs/images/demo-shop-popup.png" alt="Demo shop home page covered by a discount popup with a tiny close button" width="62%">
+  <img src="docs/images/demo-shop-mobile.png" alt="Product page on a phone-sized screen" width="30%">
+</p>
+
+### Persona-specific perception
+
+Sighted personas receive a screenshot with numbered tags on every clickable element (set-of-marks prompting). The screen-reader persona receives **no image**: only the accessibility tree and the controls reachable by keyboard. On the same product page, its view contains no size options at all, because they are implemented as clickable `<div>` elements (bug B9), and the cart button appears only as "(unlabeled)" (bug B1).
+
+<p>
+  <img src="docs/images/perceive-sighted.jpg" alt="Product page screenshot with yellow numbered tags on each clickable element" width="48%">
+  <img src="docs/images/perceive-screen-reader.png" alt="Text-only view for the screen-reader persona: accessibility tree and five reachable controls, no size options" width="48%">
+</p>
+
+## Architecture
+
+```
+             task + URL
+                 |
+   +-------------v--------------+        one loop per persona
+   |  Persona agent (Claude)    |<-------------------------------+
+   |  - persona system prompt   |                                |
+   |  - picks ONE action/turn   |                                |
+   |  - thought + frustration   |                                |
+   +-------------+--------------+                                |
+                 | tool call: click / type_text / scroll /       |
+                 | select_option / go_back / wait /              |
+                 | report_issue / finish                         |
+   +-------------v--------------+                                |
+   |  Browser layer (Playwright)|   new observation:             |
+   |  - real Chromium           |   - sighted: screenshot with   |
+   |  - mobile viewport, slow   |     numbered tags + element    |
+   |    3G emulation            |     list                       |
+   |  - screen reader: no image,|   - screen reader: the         |
+   |    accessibility tree only |     accessibility tree only    |
+   +-------------+--------------+--------------------------------+
+                 |
+   all personas' logs + issues
+                 |
+   +-------------v--------------+     +----------------------------+
+   |  Findings merger (Claude,  |---->|  HTML report: screenshots, |
+   |  structured output)        |     |  frustration curves, fixes |
+   +----------------------------+     +----------------------------+
+```
+
+### Personas
+
+| Persona | Perception | Device and network | Patience (max actions) |
+|---|---|---|---|
+| Kamala, 67: first-time online shopper | Screenshots | Desktop | 30 |
+| Arjun, 29: blind, uses a screen reader | **No screenshots.** Only the accessibility tree and keyboard-reachable controls, identified by their accessible names. Clickable `<div>` elements are invisible to him. | Desktop | 35 |
+| Riya, 21: in a hurry | Screenshots | 390×844 phone, touch, **emulated slow 3G** | 15 |
+| Ramesh, 45: Hindi speaker, basic English | Screenshots; reasons in Hinglish | Desktop, `hi-IN` locale | 25 |
+| Neha, 26: experienced shopper (control) | Screenshots | Desktop | 20 |
+
+The control persona helps separate general problems from persona-specific ones: an issue that even an experienced shopper encounters affects everyone, while one that only Kamala encounters is specific to first-time users.
+
+## Getting started
+
+### Prerequisites
+
+- Python 3.10 or later
+- Either a Claude API account, or [Ollama](https://ollama.com) for local inference
+
+### Installation
+
+```powershell
+git clone https://github.com/<your-username>/personatest.git
+cd personatest
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+playwright install chromium
+```
+
+> **Note (Windows):** if `pip install` fails with a "long path" error, create the virtual environment in a shorter directory, such as `C:\venvs\personatest`.
+
+### Option A: Claude API (recommended)
+
+Authenticate in one of the following ways:
+
+- Sign in through the browser with Anthropic's `ant` CLI: `ant auth login`
+- Set `ANTHROPIC_API_KEY` to a key from the [Claude Console](https://platform.claude.com)
+- Copy [.env.example](.env.example) to `.env` and add the key there (`.env` is listed in `.gitignore`)
+
+Run all five personas against the bundled demo shop:
+
+```powershell
+python -m personatest --demo
+```
+
+The report opens automatically when the run completes.
+
+The default model is `claude-opus-5-5` at `--effort medium`. To reduce cost, use `--model claude-sonnet-5-5` or `--effort low`. Each run prints its estimated cost.
+
+### Option B: local model with Ollama (free)
+
+1. Install [Ollama](https://ollama.com) and start it.
+2. Download a small vision model (approximately 3 GB):
+   ```powershell
+   ollama pull qwen2.5vl:3b
+   ```
+3. Run with `--provider ollama`:
+   ```powershell
+   python -m personatest --demo --provider ollama --personas power_user,senior
+   ```
+
+Because small local models cannot use native tool calling reliably, each reply from Ollama is constrained to a single JSON object matching a schema. Small models also tend to repeat their own earlier replies rather than react to the page, so the local model never sees its past replies: each turn it receives one fresh message containing the task, a compact log of previous steps and their results, and the current screen. The browser layer, personas, report, and evaluation are otherwise identical.
+
+Expect local runs to be considerably slower and less capable than Claude, particularly without a GPU (tens of seconds per step on a laptop CPU). Start with one or two personas, and use `--model` to try a larger model such as `qwen2.5vl:7b` if your hardware allows.
+
+## Usage
+
+```powershell
+# Test your own site with two personas, running two at a time, with visible browsers
+python -m personatest --url https://example.com --task "Find the contact phone number" --personas senior,screen_reader --parallel 2 --headed
+
+# Dry run with no model calls: save what each persona perceives on the first screen
+python -m personatest --demo --preview
+```
+
+### Command-line options
+
+| Option | Description | Default |
+|---|---|---|
+| `--url URL` | Website to test | |
+| `--demo` | Serve and test the bundled demo shop | |
+| `--task TEXT` | What each persona should try to do | |
+| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user` | `all` |
+| `--provider` | `claude` or `ollama` | `claude` |
+| `--model` | Model name | `claude-opus-5-5` / `qwen2.5vl:3b` |
+| `--effort` | `low`, `medium`, `high`, `xhigh`, `max` (Claude only) | `medium` |
+| `--parallel N` | Number of personas to run concurrently | `1` |
+| `--out DIR` | Output folder for reports | `runs` |
+| `--headed` | Show browser windows | off |
+| `--preview` | Skip model calls; save each persona's perception | off |
+| `--no-open` | Do not open the report when finished | off |
+| `--port N` | Port for the demo site | `8765` |
+
+## Evaluation
+
+[demo_site/](demo_site) is a small shop, "Kapda Bazaar", containing **ten deliberately planted usability bugs**, documented in [demo_site/planted_bugs.json](demo_site/planted_bugs.json):
+
+| ID | Bug |
+|---|---|
+| B1 | Icon-only cart button with no accessible label |
+| B2 | Pale "Add to bag" button overshadowed by a promotional button |
+| B3 | Form fields labelled only by placeholder text |
+| B4 | Overly strict phone number validation |
+| B5 | Loading spinner with no status message |
+| B6 | Jargon ("Proceed to remittance") |
+| B7 | Popup that is difficult to close |
+| B8 | Vague error message shown at the top of the page |
+| B9 | Size options that are not real form controls |
+| B10 | No feedback after adding an item to the bag |
+
+To score a completed demo run:
+
+```powershell
+python evals/score_run.py runs/<run folder>
+```
+
+The judge defaults to Claude. Pass `--provider ollama` to use the local model instead; it is a weaker judge, so its matches should be verified by hand.
+
+Because the same bug can be described in many different ways, string matching is not sufficient. Instead, an LLM judge maps each reported issue to the planted bug it describes, and deterministic code then computes:
+
+- **Detection rate:** the number of planted bugs found by at least one persona
+- **Bug × persona matrix:** which persona found which bug (for example, whether the screen-reader persona finds the accessibility bugs)
+- **Unplanted issues:** reports that match no planted bug. These require manual review; some are genuine problems and some are noise.
+
+To validate the judge itself, label one run's matches by hand and compare them with `eval.json`.
+
+### Results
+
+All detection rates below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
+
+| Run | Provider and model | Bugs reported | Bugs found after review | Task completion | Time | Cost |
+|---|---|---|---|---|---|---|
+| Neha only, after the fixes below | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 2/10 (popup, size options) | 0/1 | 18 min | $0 |
+| All five personas | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 3/10 (slow loading, pale "Add to bag", size options) | 0/5 | 79 min | $0 |
+| All five personas | Claude `claude-opus-5-5` | *Pending* | | | | |
+
+In the five-persona run, Riya's session terminated at step 11 due to a race between page navigation and screen capture; this has since been fixed. The local 3B judge agreed with the manual review on only 40–50% of bugs, mostly by crediting bugs that no persona had found, so local scores should always be verified by hand.
+
+### Findings from local-model runs
+
+1. **Small models copy their own past replies.** Given the full conversation history, the 3B model repeated the same thought and action ("type 'blue cotton t-shirt' in Search") for 12 steps, ignoring feedback that nothing had changed. Rebuilding a single fresh prompt each turn from a compact action log resolved this: reasoning began responding to the page, and frustration ratings began to vary.
+2. **Agents must be told when they are looping.** The agent loop now appends "Nothing visible changed" and "You have repeated the same actions" to action results ([agent.py](personatest/agent.py)).
+3. **A 3B model can navigate but rarely reports problems.** The model encountered the planted bugs (clicking size M eight times while noting "I'm not sure which one") but almost never called `report_issue`. The merger step recovers some of these from the logs, which is why both figures are reported.
+4. **Judges must themselves be evaluated.** Asking the small judge about all bugs at once produced unusable output; asking about one bug at a time produced answers, but overly generous ones. This motivated the manual labels and the agreement score in [evals/score_run.py](evals/score_run.py).
+
+## Testing
+
+The test suite requires no API key and runs on every push via GitHub Actions ([.github/workflows/tests.yml](.github/workflows/tests.yml)).
+
+```powershell
+python tests/test_browser_flow.py   # Scripted checkout through the browser layer; verifies the planted bugs behave as intended
+python tests/test_agent_loop.py     # Real agent loop against a mock Claude API; validates every request's structure
+python tests/test_ollama_backend.py # Same loop against a mock Ollama server; validates the JSON protocol and context trimming
+```
+
+## Project structure
+
+```
+personatest/
+  personas.py     Definitions of the five simulated users
+  browser.py      Perception (screenshots, accessibility tree) and actions via Playwright
+  agent.py        Agent loop and step log, shared by both backends
+  backends.py     Claude backend (native tool use) and Ollama backend (JSON schema)
+  llm.py          Ollama HTTP client; structured responses from either model
+  env.py          Loads the API key from .env
+  summarize.py    Merges all personas' issues into prioritised findings
+  report.py       HTML report generation
+  __main__.py     Command-line interface
+demo_site/        Demo shop with planted bugs and answer key
+evals/            Scoring against the planted bugs
+tests/            Tests that require no API key
+docs/images/      README screenshots
+```
+
+## Implementation details
+
+| Technique | Location |
+|---|---|
+| Agent with tool use (hand-written loop shared by all models) | [personatest/agent.py](personatest/agent.py) |
+| Two model backends behind a common interface: hosted (Claude) and local open-source (Ollama) | [personatest/backends.py](personatest/backends.py) |
+| Constrained decoding: local model replies forced to match a JSON schema | `ACTION_SCHEMA` in backends.py |
+| Context management for small models: each turn is a fresh prompt built from a compact action log, never the model's own past replies | `OllamaBackend._messages` |
+| Loop detection: the agent is notified when nothing changed or when it repeats itself | `loop_feedback` in agent.py |
+| Vision: screenshots as model input | `Observation` in [personatest/browser.py](personatest/browser.py) |
+| Set-of-marks prompting (numbered tags on elements) | `BADGES_JS` in browser.py |
+| Persona prompting and role-play | [personatest/personas.py](personatest/personas.py), `system_prompt()` |
+| Strict tool schemas (inputs always conform to the schema) | `TOOLS` in backends.py |
+| Structured outputs (Pydantic) | [personatest/summarize.py](personatest/summarize.py), [evals/score_run.py](evals/score_run.py) |
+| LLM-as-judge evaluation | [evals/score_run.py](evals/score_run.py) |
+| Prompt caching of the growing conversation | `cache_control` in `ClaudeBackend.decide` |
+| Mid-conversation system message (patience warning) | `ClaudeBackend.warn` |
+| Refusal fallback to an alternative model | `fallbacks="default"` in `ClaudeBackend.decide` |
+| Per-persona cost and latency tracking | `Usage` in backends.py |
+
+### Tech stack
+
+- **Python** with **Playwright** (Chromium; mobile and slow-network emulation via the Chrome DevTools Protocol)
+- **Anthropic Python SDK** (Claude)
+- **Ollama** with `qwen2.5vl:3b` (local vision model)
+- **Pydantic** (structured outputs)
+- Plain HTML, CSS, and JavaScript for the report and the demo shop
+
+## Limitations
+
+- **Simulated users are not real users.** A language model role-playing a 67-year-old is still more capable than most first-time users, so results should be treated as a lower bound on how confusing a site is.
+- **Screen-reader output is approximate.** The screen-reader persona relies on the browser's accessibility tree and does not reproduce exactly what NVDA or VoiceOver would announce.
+- **Results are non-deterministic.** Outcomes vary between runs; repeat important checks.
+
+## Responsible use
+
+Only test sites that you own or have permission to test. On third-party sites, restrict tasks to read-only actions (for example, "find the admission fees") and never submit forms. Personas use only the fictitious details defined in [personatest/personas.py](personatest/personas.py).
+
+## Roadmap
+
+- [ ] Run on every pull request via a GitHub Action and compare reports across versions
+- [ ] Add automated WCAG checks (axe-core) alongside persona findings
+- [ ] GIF replay of each session
+- [ ] Additional personas: colour-blind user, keyboard-only user, user with a hand tremor
+
+## License
+
+Released under the [MIT License](LICENSE).

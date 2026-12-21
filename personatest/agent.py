@@ -1,0 +1,218 @@
+"""The persona agent loop, shared by every model backend.
+
+Each turn the model sees what the persona perceives, picks ONE action
+(click, type, scroll ...), and says what the person is thinking and how
+frustrated they are. The loop executes the action in a real browser, takes
+a new observation, and hands it back. It ends when the persona calls
+`finish` or runs out of patience (the step limit).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from .backends import ACTIONS, CATEGORIES, SEVERITIES, Result
+from .browser import ActionError, BrowserSession
+from .personas import Persona
+
+
+def system_prompt(p: Persona) -> str:
+    if p.screen_reader:
+        senses = (
+            "You cannot see the screen. Each turn you get what your screen reader announces: the page's "
+            "accessibility tree and a numbered list of the controls you can reach. Use those numbers in "
+            "actions. If something is not in that list, you cannot use it."
+        )
+    else:
+        device = "a phone" if p.is_mobile else "a computer"
+        senses = (
+            f"You are using {device}. Each turn you get a screenshot of what is on the screen, with small "
+            "yellow numbers on clickable things, plus a list of those things. The numbers exist only so you "
+            "can say what you click; the real person does not see them. Judge the page by how it looks."
+        )
+    return f"""You are role-playing a real person in a usability study of a website. Stay in character the whole time.
+
+WHO YOU ARE
+{p.description}
+
+HOW YOU EXPERIENCE THE WEBSITE
+{senses}
+
+RULES
+- Act one step at a time: one action per turn.
+- Behave the way this person really would, including their mistakes and hesitations. Do not use knowledge or skills they don't have.
+- In every action, give `thought` (what they are thinking, in their voice) and `frustration` (0-10).
+- The moment something confuses you, slows you down, blocks you, or makes you unsure, report it as an issue and describe concretely what you experienced. Report each distinct problem once.
+- Finish when the task is done, or when this person would realistically give up (frustration 9 or more, or stuck with no idea what to do).
+- You have at most {p.max_steps} actions before you run out of patience.
+- Use only the personal details given in your task. Never invent other personal data."""
+
+
+def task_message(task: str, p: Persona) -> str:
+    details = "\n".join(f"- {k}: {v}" for k, v in p.details.items())
+    return (f"YOUR TASK: {task}\n\nIf the website asks for your details, use these:\n{details}\n\n"
+            "You have just opened the website.")
+
+
+def repeat_count(history: list, period: int) -> int:
+    """How many times the last `period` actions repeat back to back,
+    e.g. [A, B, A, B] -> 2 for period 2."""
+    if len(history) < 2 * period:
+        return 1
+    last, n, i = history[-period:], 1, len(history) - 2 * period
+    while i >= 0 and history[i:i + period] == last:
+        n += 1
+        i -= period
+    return n
+
+
+def loop_feedback(history: list, changed: bool) -> str:
+    """Feedback the loop adds to an action's result, so the model notices
+    when nothing happened or when it is going round in circles."""
+    notes = []
+    if not changed:
+        notes.append("Nothing visible changed on the page after that action.")
+    if repeat_count(history, 1) >= 3 or repeat_count(history, 2) >= 2:
+        notes.append("You have now repeated the same action(s) several times on this page without getting closer to "
+                     "your goal. Stop and think: is it not working, or is something unclear? Try something different, "
+                     "and if the website confused you, report that as an issue.")
+    return (" " + " ".join(notes)) if notes else ""
+
+
+@dataclass
+class Step:
+    n: int
+    action: str
+    args: dict
+    thought: str
+    frustration: int
+    result: str
+    url: str
+    screenshot: str | None
+
+
+@dataclass
+class Issue:
+    id: str
+    title: str
+    what_happened: str
+    severity: str
+    category: str
+    step: int
+    screenshot: str | None
+
+
+@dataclass
+class PersonaRun:
+    persona_key: str
+    persona_name: str
+    tagline: str
+    outcome: str = "error"
+    summary: str = ""
+    steps: list[Step] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
+    usage: dict = field(default_factory=dict)
+    cost_usd: float = 0.0
+    seconds: float = 0.0
+    model_seconds: float = 0.0
+    model_calls: int = 0
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class PersonaAgent:
+    def __init__(self, make_backend: Callable[[], object], headless: bool = True, log=print):
+        """`make_backend` returns a fresh ClaudeBackend or OllamaBackend for each persona."""
+        self.make_backend = make_backend
+        self.headless = headless
+        self.log = log
+
+    def run(self, persona: Persona, url: str, task: str, out_dir: Path) -> PersonaRun:
+        run = PersonaRun(persona.key, persona.name, persona.tagline)
+        backend = self.make_backend()
+        shots = out_dir / persona.key
+        shots.mkdir(parents=True, exist_ok=True)
+        t_start = time.time()
+        try:
+            with BrowserSession(persona, self.headless) as br:
+                br.goto(url)
+                obs = br.observe()
+                backend.start(system_prompt(persona), task_message(task, persona), obs.text, obs.image)
+                actions = nudges = 0
+                warned = False
+                history: list[tuple] = []
+                while True:
+                    calls, refusal = backend.decide()
+                    run.model_calls += 1
+                    if refusal:
+                        run.outcome, run.error = "error", refusal
+                        break
+                    if not calls:
+                        nudges += 1
+                        if nudges > 3:
+                            run.outcome, run.error = "error", "The agent stopped choosing valid actions."
+                            break
+                        backend.nudge("Stay in character and continue with one action. Finish if you are done or giving up.")
+                        continue
+
+                    results, finished = [], False
+                    for call in calls:
+                        a = call.input
+                        if call.name == "report_issue":
+                            idx = len(run.issues) + 1
+                            shot = br.save_screenshot(shots / f"issue_{idx:02d}.jpg", a.get("element_id") or None)
+                            issue = Issue(f"{persona.key}#{idx}", str(a.get("title", "")), str(a.get("what_happened", "")),
+                                          a.get("severity") if a.get("severity") in SEVERITIES else "minor",
+                                          a.get("category") if a.get("category") in CATEGORIES else "clarity",
+                                          actions, shot)
+                            run.issues.append(issue)
+                            self.log(f"  [{persona.key}] ISSUE ({issue.severity}): {issue.title}")
+                            results.append(Result(call, "Noted. Continue."))
+                        elif call.name == "finish":
+                            run.outcome = a.get("outcome") if a.get("outcome") in ("completed", "gave_up", "blocked") else "gave_up"
+                            run.summary = str(a.get("summary", ""))
+                            results.append(Result(call, "Session ended."))
+                            finished = True
+                        elif call.name in ACTIONS:
+                            actions += 1
+                            shot = br.save_screenshot(shots / f"step_{actions:02d}.jpg", a.get("element_id"))
+                            try:
+                                result = br.act(call.name, a)
+                            except ActionError as e:
+                                result = str(e)
+                            frustration = a.get("frustration", 0)
+                            frustration = max(0, min(10, frustration if isinstance(frustration, int) else 0))
+                            args = {k: v for k, v in a.items() if k not in ("thought", "frustration", "what_changed")}
+                            run.steps.append(Step(actions, call.name, args, str(a.get("thought", "")), frustration,
+                                                  result, br.page.url, shot))
+                            self.log(f"  [{persona.key}] {actions:02d} {call.name} {args} | frustration {frustration} | {a.get('thought', '')}")
+                            before = obs.text
+                            obs = br.observe()
+                            history.append((call.name, json.dumps(args, sort_keys=True), br.page.url))
+                            result += loop_feedback(history, changed=obs.text != before)
+                            results.append(Result(call, result + "\n\n" + obs.text, obs.image))
+                        else:
+                            results.append(Result(call, f"Unknown action {call.name}.", is_error=True))
+                    backend.add_results(results)
+                    if finished:
+                        break
+                    remaining = persona.max_steps - actions
+                    if remaining <= 0:
+                        run.outcome = "ran_out_of_patience"
+                        run.summary = run.summary or f"Used all {persona.max_steps} actions without finishing."
+                        break
+                    if remaining == 3 and not warned:
+                        backend.warn("This person has only 3 actions of patience left. Report any problems you have not reported yet.")
+                        warned = True
+        except Exception as e:  # API error, Ollama down, browser crash: keep the other personas going
+            run.outcome, run.error = "error", f"{type(e).__name__}: {e}"
+        u = backend.usage
+        run.usage, run.cost_usd, run.model_seconds = u.as_dict(), u.cost_usd, u.model_seconds
+        run.seconds = time.time() - t_start
+        return run

@@ -1,0 +1,11 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Secrets: never commit your API key
+.env
+
+# Run output (screenshots, reports); README screenshots live in docs/images
+runs/

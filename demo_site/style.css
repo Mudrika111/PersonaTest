@@ -1,0 +1,47 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #fff; }
+main { max-width: 960px; margin: 0 auto; padding: 20px; }
+.top { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #e2e8f0; }
+.logo { font-size: 20px; color: #0f172a; text-decoration: none; }
+.logo b { color: #ea580c; }
+.search { flex: 1; max-width: 360px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
+.icon-btn { margin-left: auto; position: relative; background: none; border: 0; cursor: pointer; padding: 6px; }
+.badge { position: absolute; top: 0; right: -2px; font-size: 10px; color: #fff; background: #ea580c; border-radius: 99px; padding: 0 4px; }
+.badge:empty { display: none; }
+.hero { background: #fff7ed; border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+.hero h1 { margin: 0; font-size: 26px; }
+.spinner { width: 36px; height: 36px; border: 4px solid #e2e8f0; border-top-color: #ea580c; border-radius: 50%; animation: spin 1s linear infinite; margin: 40px auto; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+.product { display: block; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; color: inherit; text-decoration: none; }
+.pic { height: 150px; background: #f8fafc; border-radius: 8px; padding: 10px; }
+.pname { margin-top: 8px; font-weight: 600; }
+.price { color: #475569; }
+/* popup */
+.overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .6); display: none; align-items: center; justify-content: center; z-index: 10; }
+.modal { position: relative; background: #fff; border-radius: 14px; padding: 28px; max-width: 340px; text-align: center; }
+.modal h2 { margin: 0 0 6px; color: #ea580c; font-size: 28px; }
+.modal input { width: 100%; padding: 10px; margin: 12px 0; border: 1px solid #cbd5e1; border-radius: 6px; }
+.modal .cta { width: 100%; padding: 12px; background: #ea580c; color: #fff; border: 0; border-radius: 8px; font-size: 16px; cursor: pointer; }
+.close { position: absolute; top: 6px; right: 9px; font-size: 11px; color: #cbd5e1; cursor: pointer; }
+/* product */
+.pd { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+@media (max-width: 640px) { .pd { grid-template-columns: 1fr; } .top .search { display: none; } }
+.bigpic { background: #f8fafc; border-radius: 12px; padding: 30px; aspect-ratio: 1; }
+.sizes { display: flex; gap: 8px; margin: 8px 0 18px; }
+.size { width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer; }
+.size.on { border-color: #cbd5e1; }
+.club { display: block; width: 100%; padding: 16px; background: linear-gradient(90deg, #ea580c, #db2777); color: #fff; font-size: 18px; font-weight: 700; border: 0; border-radius: 10px; cursor: pointer; margin-bottom: 10px; }
+.add { padding: 6px 14px; background: #f3f4f6; color: #c7c9cc; border: 1px solid #eceef0; border-radius: 6px; font-size: 13px; cursor: pointer; }
+#club-msg { color: #15803d; font-size: 14px; }
+/* cart */
+.line { display: grid; grid-template-columns: 70px 1fr auto; gap: 14px; align-items: center; border-bottom: 1px solid #e2e8f0; padding: 12px 0; }
+.mini { width: 70px; height: 70px; background: #f8fafc; border-radius: 8px; padding: 6px; }
+#total { font-size: 20px; font-weight: 700; margin: 16px 0; }
+.primary { padding: 12px 22px; background: #0f172a; color: #fff; border: 0; border-radius: 8px; font-size: 16px; cursor: pointer; }
+/* checkout */
+#err { color: #dc2626; font-size: 12px; min-height: 18px; }
+.form { display: grid; gap: 14px; max-width: 460px; }
+.form input, .form textarea, .form select { padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+.form .hint { font-size: 14px; color: #475569; margin-bottom: -8px; }
+.spacer { height: 260px; background: #f8fafc; border-radius: 10px; padding: 16px; color: #64748b; font-size: 14px; }

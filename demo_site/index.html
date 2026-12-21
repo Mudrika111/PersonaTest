@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kapda Bazaar</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js"></script>
+</head>
+<body onload="initHome()">
+<div id="header"></div>
+<main>
+  <section class="hero">
+    <h1>New season. Fresh styles.</h1>
+    <p>Cotton tees, shirts and kurtas, delivered across India.</p>
+  </section>
+  <div id="products" class="grid"><div class="spinner"></div></div>
+</main>
+
+<div id="popup" class="overlay">
+  <div class="modal">
+    <span class="close" onclick="closePopup()">&times;</span>
+    <h2>GET 10% OFF!</h2>
+    <p>Unlock an exclusive discount on your first order. Enter your email to reveal your code.</p>
+    <input type="email" placeholder="Your email address">
+    <button class="cta">Unlock my offer</button>
+  </div>
+</div>
+</body>
+</html>
