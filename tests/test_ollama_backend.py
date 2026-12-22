@@ -1,7 +1,8 @@
 """Runs the real agent loop with the Ollama backend against a fake local
 Ollama server. Checks the JSON-schema protocol, that only the newest
-screenshot is sent, that old observations are trimmed, and that a bad reply
-is recovered from.
+screenshot is sent, that old observations are trimmed, that a bad reply
+is recovered from, and that a stuck or departing persona is asked to report
+what went wrong.
 
     python tests/test_ollama_backend.py
 """
@@ -36,6 +37,9 @@ REPLIES = [
     {"thought": "Wait more.", "frustration": 5, "action": "wait", "seconds": 1},
     {"thought": "Again.", "frustration": 6, "action": "wait", "seconds": 1},
     {"thought": "Enough.", "frustration": 7, "action": "finish", "outcome": "gave_up", "summary": "Too slow."},
+    # exit interview: the persona reports one more problem
+    {"thought": "It never told me anything.", "frustration": 7, "action": "report_issue", "issue_title": "Too slow to load",
+     "issue_details": "I waited and nothing appeared.", "severity": "major", "category": "feedback", "element_id": 0},
 ]
 
 
@@ -56,10 +60,17 @@ class FakeOllama(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
 
-def test_ollama_loop():
+def start_fake(replies: list) -> ThreadingHTTPServer:
+    REQUESTS.clear()
+    REPLIES[:] = replies
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     llm.OLLAMA_URL = f"http://127.0.0.1:{server.server_address[1]}"
+    return server
+
+
+def test_ollama_loop():
+    server = start_fake(list(REPLIES))
     persona = Persona(key="tester", name="Test, 30", tagline="t", description="A tester.", details={"name": "T"}, max_steps=10)
     out = Path(tempfile.mkdtemp())
     run = PersonaAgent(lambda: OllamaBackend("qwen2.5vl:3b"), log=lambda *_: None).run(persona, SITE, "Buy a shirt", out)
@@ -67,10 +78,11 @@ def test_ollama_loop():
     assert run.error is None, run.error
     assert run.outcome == "gave_up" and run.summary == "Too slow."
     assert [s.action for s in run.steps] == ["wait", "scroll", "scroll", "wait", "wait"]
-    assert run.issues[0].title == "Silent spinner"
+    assert [(i.title, i.source) for i in run.issues] == [("Silent spinner", "during"), ("Too slow to load", "exit")]
     assert run.cost_usd == 0 and run.usage["input"] > 0
 
-    first, last = REQUESTS[0], REQUESTS[-1]
+    assert "leaving without finishing" in REQUESTS[-1]["messages"][1]["content"]
+    first, last = REQUESTS[0], REQUESTS[-2]
     assert first["format"]["required"] == ["what_changed", "thought", "frustration", "action"]
     assert first["options"]["num_ctx"] == 16384 and first["stream"] is False
     assert "Reply with exactly ONE JSON object" in first["messages"][0]["content"]
@@ -84,11 +96,6 @@ def test_ollama_loop():
     server.shutdown()
 
 
-if __name__ == "__main__":
-    test_ollama_loop()
-    print("PASS test_ollama_loop")
-
-
 def test_loop_feedback():
     from personatest.agent import loop_feedback, repeat_count
     a, b, c = ("click", "5", "u"), ("click", "9", "u"), ("scroll", "down", "u")
@@ -98,6 +105,31 @@ def test_loop_feedback():
     assert loop_feedback([a, b, c], changed=True) == ""
 
 
+def test_stuck_and_exit_interviews():
+    wait = {"thought": "Still nothing.", "frustration": 5, "action": "wait", "seconds": 1}
+    server = start_fake([
+        wait, wait, wait, wait,  # the same action four times: stuck
+        {"thought": "The button does nothing.", "frustration": 7, "action": "report_issue", "issue_title": "Nothing responds",
+         "issue_details": "I kept waiting and the page never changed.", "severity": "major", "category": "feedback", "element_id": 0},
+        {"thought": "I give up.", "frustration": 9, "action": "finish", "outcome": "gave_up", "summary": "Nothing happened."},
+        {"thought": "Nothing new.", "frustration": 9, "action": "finish", "outcome": "gave_up", "summary": "Nothing new."},
+    ])
+    persona = Persona(key="tester", name="Test, 30", tagline="t", description="A tester.", details={"name": "T"}, max_steps=10)
+    run = PersonaAgent(lambda: OllamaBackend("qwen2.5vl:3b"), log=lambda *_: None).run(
+        persona, SITE, "Buy a shirt", Path(tempfile.mkdtemp()))
+
+    assert run.error is None, run.error
+    assert len(run.steps) == 4, "answering the stuck question must not take a browser action"
+    assert [(i.title, i.source, i.step) for i in run.issues] == [("Nothing responds", "stuck", 4)]
+    assert "QUESTION FOR YOU: Pause. You have now done the same thing 4 times" in REQUESTS[4]["messages"][1]["content"]
+    assert REQUESTS[4]["format"]["properties"]["action"]["enum"] == ["report_issue"]
+    assert "leaving without finishing" in REQUESTS[6]["messages"][1]["content"]
+    assert run.outcome == "gave_up" and run.summary == "Nothing happened."
+    assert len(REQUESTS) == 7
+    server.shutdown()
+
+
 if __name__ == "__main__":
-    test_loop_feedback()
-    print("PASS test_loop_feedback")
+    for t in (test_ollama_loop, test_loop_feedback, test_stuck_and_exit_interviews):
+        t()
+        print("PASS", t.__name__)
