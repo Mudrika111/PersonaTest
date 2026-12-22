@@ -129,6 +129,7 @@ def main() -> None:
             findings = consolidate(args.provider, model, runs, task, url, client)
         except Exception as e:
             print(f"Could not merge findings: {e}")
+            print(f"Retry later without re-running the personas: python -m personatest.summarize {out_dir}")
 
     (out_dir / "run.json").write_text(json.dumps({
         "url": url, "task": task, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None, "started": started.isoformat(),

@@ -5,6 +5,12 @@ Each turn the model sees what the persona perceives, picks ONE action
 frustrated they are. The loop executes the action in a real browser, takes
 a new observation, and hands it back. It ends when the persona calls
 `finish` or runs out of patience (the step limit).
+
+Small models often struggle without saying why. So the loop also asks the
+persona directly, in two moments, to report what went wrong:
+- when they are stuck (the same action repeated several times), and
+- when they leave without finishing the task (an "exit interview").
+These answers are recorded as issues with `source` "stuck" or "exit".
 """
 
 from __future__ import annotations
@@ -104,6 +110,18 @@ class Issue:
     category: str
     step: int
     screenshot: str | None
+    source: str = "during"  # during: reported unprompted; stuck / exit: answered when asked
+
+
+STUCK_REPEATS = 4
+
+STUCK_QUESTION = ("Pause. You have now done the same thing {n} times and it is not getting you closer to your goal. "
+                  "As this person, what is going wrong? Use report_issue to describe it: what you were trying to do, "
+                  "what you expected to happen, and what actually happened. Do not take another action yet.")
+
+EXIT_QUESTION = ("The session is over: this person is leaving without finishing the task. In their own words, what "
+                 "stopped them or slowed them down? Use report_issue for each problem they have not reported yet "
+                 "(what they tried, what they expected, what happened). If there is nothing new to report, call finish.")
 
 
 @dataclass
@@ -147,6 +165,7 @@ class PersonaAgent:
                 actions = nudges = 0
                 warned = False
                 history: list[tuple] = []
+                stuck_on: set[tuple] = set()  # actions we already asked about, so we ask once per loop
                 while True:
                     calls, refusal = backend.decide()
                     run.model_calls += 1
@@ -165,14 +184,7 @@ class PersonaAgent:
                     for call in calls:
                         a = call.input
                         if call.name == "report_issue":
-                            idx = len(run.issues) + 1
-                            shot = br.save_screenshot(shots / f"issue_{idx:02d}.jpg", a.get("element_id") or None)
-                            issue = Issue(f"{persona.key}#{idx}", str(a.get("title", "")), str(a.get("what_happened", "")),
-                                          a.get("severity") if a.get("severity") in SEVERITIES else "minor",
-                                          a.get("category") if a.get("category") in CATEGORIES else "clarity",
-                                          actions, shot)
-                            run.issues.append(issue)
-                            self.log(f"  [{persona.key}] ISSUE ({issue.severity}): {issue.title}")
+                            self._record_issue(run, br, shots, persona, a, actions, "during")
                             results.append(Result(call, "Noted. Continue."))
                         elif call.name == "finish":
                             run.outcome = a.get("outcome") if a.get("outcome") in ("completed", "gave_up", "blocked") else "gave_up"
@@ -201,11 +213,19 @@ class PersonaAgent:
                             results.append(Result(call, f"Unknown action {call.name}.", is_error=True))
                     backend.add_results(results)
                     if finished:
+                        if run.outcome != "completed":
+                            self._interview(backend, run, br, shots, persona, actions, EXIT_QUESTION, "exit")
                         break
+                    n = repeat_count(history, 1)
+                    if history and n >= STUCK_REPEATS and history[-1] not in stuck_on:
+                        stuck_on.add(history[-1])
+                        self._interview(backend, run, br, shots, persona, actions,
+                                        STUCK_QUESTION.format(n=n), "stuck")
                     remaining = persona.max_steps - actions
                     if remaining <= 0:
                         run.outcome = "ran_out_of_patience"
                         run.summary = run.summary or f"Used all {persona.max_steps} actions without finishing."
+                        self._interview(backend, run, br, shots, persona, actions, EXIT_QUESTION, "exit")
                         break
                     if remaining == 3 and not warned:
                         backend.warn("This person has only 3 actions of patience left. Report any problems you have not reported yet.")
@@ -216,3 +236,43 @@ class PersonaAgent:
         run.usage, run.cost_usd, run.model_seconds = u.as_dict(), u.cost_usd, u.model_seconds
         run.seconds = time.time() - t_start
         return run
+
+    def _record_issue(self, run: PersonaRun, br: BrowserSession, shots: Path, persona: Persona,
+                      a: dict, step: int, source: str) -> None:
+        idx = len(run.issues) + 1
+        shot = br.save_screenshot(shots / f"issue_{idx:02d}.jpg", a.get("element_id") or None)
+        issue = Issue(f"{persona.key}#{idx}", str(a.get("title", "")), str(a.get("what_happened", "")),
+                      a.get("severity") if a.get("severity") in SEVERITIES else "minor",
+                      a.get("category") if a.get("category") in CATEGORIES else "clarity",
+                      step, shot, source)
+        run.issues.append(issue)
+        tag = "" if source == "during" else f" [asked: {source}]"
+        self.log(f"  [{persona.key}] ISSUE ({issue.severity}){tag}: {issue.title}")
+
+    def _interview(self, backend, run: PersonaRun, br: BrowserSession, shots: Path, persona: Persona,
+                   step: int, question: str, source: str, rounds: int = 2) -> int:
+        """Asks the persona a direct question and accepts only report_issue
+        (or finish, meaning "nothing to add"). Takes no browser action.
+        Returns how many issues were reported."""
+        added = 0
+        for _ in range(rounds):
+            calls, refusal = backend.ask(question)
+            run.model_calls += 1
+            if refusal or not calls:
+                break
+            results, declined = [], False
+            for call in calls:
+                if call.name == "report_issue":
+                    self._record_issue(run, br, shots, persona, call.input, step, source)
+                    results.append(Result(call, "Noted. Thank you."))
+                    added += 1
+                elif call.name == "finish":
+                    results.append(Result(call, "Understood."))
+                    declined = True
+                else:
+                    results.append(Result(call, "That action was not taken: answer the question with report_issue first.",
+                                          is_error=True))
+            backend.add_results(results)
+            if added or declined:
+                break
+        return added

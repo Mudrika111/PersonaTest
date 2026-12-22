@@ -130,8 +130,10 @@ def write_report(out_dir: Path, url: str, task: str, model: str, runs: list[Pers
 
 def _issue_html(i) -> str:
     fg, bg = SEV_STYLE.get(i.severity, SEV_STYLE["minor"])
+    asked = {"stuck": " &middot; reported when asked (stuck)", "exit": " &middot; reported when asked (leaving)"}
     return (f"<div class='issue'>{_pill(i.severity, fg, bg)} <b>{escape(i.title)}</b> "
-            f"<span class='small'>({escape(i.category)}, {escape(i.id)})</span><br>{escape(i.what_happened)}</div>")
+            f"<span class='small'>({escape(i.category)}, {escape(i.id)}{asked.get(getattr(i, 'source', 'during'), '')})</span>"
+            f"<br>{escape(i.what_happened)}</div>")
 
 
 def _short_list(items: list[str], keep: int = 6) -> str:

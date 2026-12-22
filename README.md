@@ -224,16 +224,22 @@ All detection rates below were verified by hand: each match proposed by the judg
 |---|---|---|---|---|---|---|
 | Neha only, after the fixes below | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 2/10 (popup, size options) | 0/1 | 18 min | $0 |
 | All five personas | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 3/10 (slow loading, pale "Add to bag", size options) | 0/5 | 79 min | $0 |
+| All five personas | Ollama `qwen2.5vl:7b`, free Kaggle T4 GPU | 4/10 (popup, size options, no feedback after "Add to bag", pale "Add to bag"\*) | merge step failed (fixed since) | 0/5 | 9 min | $0 |
 | All five personas | Claude `claude-opus-5-5` | *Pending* | | | | |
 
+\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain.
+
 In the five-persona run, Riya's session terminated at step 11 due to a race between page navigation and screen capture; this has since been fixed. The local 3B judge agreed with the manual review on only 40–50% of bugs, mostly by crediting bugs that no persona had found, so local scores should always be verified by hand.
+
+On the Kaggle GPU the 7B model took about 5 seconds per step instead of about 80 on the laptop CPU, and it reported 10 issues itself where the 3B model reported 2. The 7B judge agreed with the hand check on 7 of 10 bugs. Riya, on the slow phone connection, gave up before her first action ("I couldn't wait for the page to load"): a realistic reaction to the slow, silent spinner (B5), but she reported no issue, so it does not count. The step that merges findings failed on this run; it now shortens repeated steps, retries once, and can be re-run on a finished run with `python -m personatest.summarize runs/<run folder>`.
 
 ### Findings from local-model runs
 
 1. **Small models copy their own past replies.** Given the full conversation history, the 3B model repeated the same thought and action ("type 'blue cotton t-shirt' in Search") for 12 steps, ignoring feedback that nothing had changed. Rebuilding a single fresh prompt each turn from a compact action log resolved this: reasoning began responding to the page, and frustration ratings began to vary.
 2. **Agents must be told when they are looping.** The agent loop now appends "Nothing visible changed" and "You have repeated the same actions" to action results ([agent.py](personatest/agent.py)).
 3. **A 3B model can navigate but rarely reports problems.** The model encountered the planted bugs (clicking size M eight times while noting "I'm not sure which one") but almost never called `report_issue`. The merger step recovers some of these from the logs, which is why both figures are reported.
-4. **Judges must themselves be evaluated.** Asking the small judge about all bugs at once produced unusable output; asking about one bug at a time produced answers, but overly generous ones. This motivated the manual labels and the agreement score in [evals/score_run.py](evals/score_run.py).
+4. **Model size and hardware matter more than prompt tweaks.** Moving from the 3B model on a laptop CPU to the 7B model on a free GPU made runs about 15 times faster per step and took reported bugs from 0 to 4 of 10, with no code changes.
+5. **Judges must themselves be evaluated.** Asking the small judge about all bugs at once produced unusable output; asking about one bug at a time produced answers, but overly generous ones. This motivated the manual labels and the agreement score in [evals/score_run.py](evals/score_run.py).
 
 ## Testing
 
@@ -273,6 +279,7 @@ docs/images/      README screenshots
 | Constrained decoding: local model replies forced to match a JSON schema | `ACTION_SCHEMA` in backends.py |
 | Context management for small models: each turn is a fresh prompt built from a compact action log, never the model's own past replies | `OllamaBackend._messages` |
 | Loop detection: the agent is notified when nothing changed or when it repeats itself | `loop_feedback` in agent.py |
+| Stuck and exit interviews: a persona that loops or leaves without finishing is asked what went wrong; for the local model the answer is constrained to a problem report. Answers are labelled so scoring can tell them apart. | `_interview` in agent.py, `ISSUE_SCHEMA` in backends.py |
 | Vision: screenshots as model input | `Observation` in [personatest/browser.py](personatest/browser.py) |
 | Set-of-marks prompting (numbered tags on elements) | `BADGES_JS` in browser.py |
 | Persona prompting and role-play | [personatest/personas.py](personatest/personas.py), `system_prompt()` |

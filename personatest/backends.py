@@ -180,6 +180,12 @@ class ClaudeBackend:
         # Operator note mid-conversation; keeps the cached prefix intact.
         self.messages.append({"role": "system", "content": text})
 
+    def ask(self, question: str) -> tuple[list[ToolCall], str | None]:
+        """A direct question to the persona (stuck / exit interview). Claude
+        follows the instruction; forced tool_choice is not available here."""
+        self.warn(question)
+        return self.decide()
+
     def _add_usage(self, u) -> None:
         s = self.usage
         s.input += u.input_tokens or 0
@@ -216,6 +222,23 @@ ACTION_SCHEMA = {
         "summary": {"type": "string"},
     },
     "required": ["what_changed", "thought", "frustration", "action"],
+}
+
+# For direct questions to a small model: constrained decoding makes the reply
+# a report_issue, so the model cannot answer a question with another click.
+ISSUE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "thought": {"type": "string"},
+        "frustration": {"type": "integer", "minimum": 0, "maximum": 10},
+        "action": {"type": "string", "enum": ["report_issue"]},
+        "issue_title": {"type": "string"},
+        "issue_details": {"type": "string"},
+        "severity": {"type": "string", "enum": SEVERITIES},
+        "category": {"type": "string", "enum": CATEGORIES},
+        "element_id": {"type": "integer"},
+    },
+    "required": ["thought", "frustration", "action", "issue_title", "issue_details", "severity", "category"],
 }
 
 JSON_PROTOCOL = """
@@ -304,7 +327,7 @@ class OllamaBackend:
         self.system = system + "\n" + JSON_PROTOCOL
         self.task, self.observation, self.image = task, observation, image
 
-    def _messages(self) -> list[dict]:
+    def _messages(self, final: str = "What is your next step? Answer with one JSON object.") -> list[dict]:
         parts = [self.task]
         if self.log:
             older = len(self.log) - self.LOG_LINES
@@ -312,16 +335,25 @@ class OllamaBackend:
             parts.append("WHAT YOU HAVE DONE SO FAR (oldest first):\n" + "\n".join(lines))
         parts += self.notes
         parts.append("WHAT YOU SEE NOW:\n" + self.observation)
-        parts.append("What is your next step? Answer with one JSON object.")
+        parts.append(final)
         msg = {"role": "user", "content": "\n\n".join(parts)}
         if self.image:
             msg["images"] = [base64.standard_b64encode(self.image).decode()]
         return [{"role": "system", "content": self.system}, msg]
 
     def decide(self) -> tuple[list[ToolCall], str | None]:
+        return self._call(self._messages(), ACTION_SCHEMA)
+
+    def ask(self, question: str) -> tuple[list[ToolCall], str | None]:
+        """A direct question (stuck / exit interview), asked last so it is the
+        final thing the model reads; the reply is constrained to report_issue."""
+        final = f"QUESTION FOR YOU: {question}\n\nAnswer with one JSON object whose action is \"report_issue\"."
+        return self._call(self._messages(final), ISSUE_SCHEMA)
+
+    def _call(self, messages: list[dict], schema: dict) -> tuple[list[ToolCall], str | None]:
         import time
         t0 = time.time()
-        data = ollama_chat(self.model, self._messages(), schema=ACTION_SCHEMA, num_ctx=self.num_ctx, temperature=0.7)
+        data = ollama_chat(self.model, messages, schema=schema, num_ctx=self.num_ctx, temperature=0.7)
         self.usage.model_seconds += time.time() - t0
         self.usage.input += data.get("prompt_eval_count", 0) or 0
         self.usage.output += data.get("eval_count", 0) or 0
