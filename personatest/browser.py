@@ -177,9 +177,10 @@ def _truncate(s: str, n: int) -> str:
 
 
 class BrowserSession:
-    def __init__(self, persona: Persona, headless: bool = True):
+    def __init__(self, persona: Persona, headless: bool = True, init_script: str | None = None):
         self.persona = persona
         self.headless = headless
+        self.init_script = init_script  # JavaScript run before every page, e.g. to start with items in the bag
         self.elements: dict[int, dict] = {}
         self.last_load_seconds: float | None = None
         self._pw = self.browser = self.context = self.page = None
@@ -196,6 +197,8 @@ class BrowserSession:
             locale=p.locale,
             user_agent=MOBILE_UA if p.is_mobile else None,
         )
+        if self.init_script:
+            self.context.add_init_script(self.init_script)
         self.page = self.context.new_page()
         self.page.set_default_timeout(20000)
         if p.network:

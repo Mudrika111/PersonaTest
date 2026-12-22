@@ -151,14 +151,14 @@ class PersonaAgent:
         self.headless = headless
         self.log = log
 
-    def run(self, persona: Persona, url: str, task: str, out_dir: Path) -> PersonaRun:
+    def run(self, persona: Persona, url: str, task: str, out_dir: Path, init_script: str | None = None) -> PersonaRun:
         run = PersonaRun(persona.key, persona.name, persona.tagline)
         backend = self.make_backend()
         shots = out_dir / persona.key
         shots.mkdir(parents=True, exist_ok=True)
         t_start = time.time()
         try:
-            with BrowserSession(persona, self.headless) as br:
+            with BrowserSession(persona, self.headless, init_script) as br:
                 br.goto(url)
                 obs = br.observe()
                 backend.start(system_prompt(persona), task_message(task, persona), obs.text, obs.image)

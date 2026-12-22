@@ -1,6 +1,7 @@
 """PersonaTest command line.
 
   python -m personatest --demo                       # test the bundled demo shop with all personas
+  python -m personatest --demo --scenario all        # three tasks that start on different pages
   python -m personatest --url https://... --task "Find the admission fees"
   python -m personatest --demo --preview             # no API calls: save what each persona perceives
 """
@@ -22,6 +23,26 @@ from .personas import get_personas
 ROOT = Path(__file__).resolve().parent.parent
 DEMO_DIR = ROOT / "demo_site"
 DEMO_TASK = "Buy a blue cotton t-shirt in size M and place the order. Pay with cash on delivery."
+
+# Starts the session with a blue t-shirt (size M) in the bag and the discount popup already seen.
+# Runs before every page, but only sets things up once per session.
+BAG_SETUP = """if (!sessionStorage.getItem("ptSetup")) {
+  localStorage.setItem("cart", JSON.stringify([{id: 1, size: "M", qty: 1}]));
+  sessionStorage.setItem("popupSeen", "1");
+  sessionStorage.setItem("ptSetup", "1");
+}"""
+
+# Like a usability study, the demo can test separate parts of the journey, so that a persona who gets
+# stuck early does not hide the problems on later pages.
+DEMO_SCENARIOS = {
+    "shop": {"start": "index.html", "setup": None, "task": DEMO_TASK},
+    "bag": {"start": "product.html?id=1", "setup": BAG_SETUP,
+            "task": "You have already put a blue cotton t-shirt in size M in your bag. "
+                    "Open your bag and continue to the page where you enter your delivery details."},
+    "checkout": {"start": "checkout.html", "setup": BAG_SETUP,
+                 "task": "You have a blue cotton t-shirt in size M in your bag and you are on the checkout page. "
+                         "Fill in your details and place the order. Pay with cash on delivery."},
+}
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -69,25 +90,30 @@ def main() -> None:
     ap.add_argument("--preview", action="store_true", help="Don't call the model; save what each persona perceives")
     ap.add_argument("--no-open", action="store_true", help="Don't open the report when finished")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--scenario", default="shop", choices=list(DEMO_SCENARIOS) + ["all"],
+                    help="Demo only: which task to test. 'all' runs every task, each in its own sub-folder")
     args = ap.parse_args()
 
-    url = serve_demo(args.port) if args.demo else args.url
-    task = args.task or (DEMO_TASK if args.demo else None)
-    if not task and not args.preview:
+    base = serve_demo(args.port).rsplit("/", 1)[0] if args.demo else None
+    if args.demo:
+        names = list(DEMO_SCENARIOS) if args.scenario == "all" else [args.scenario]
+        jobs = [(n, f"{base}/{DEMO_SCENARIOS[n]['start']}", args.task or DEMO_SCENARIOS[n]["task"],
+                 DEMO_SCENARIOS[n]["setup"]) for n in names]
+    else:
+        jobs = [(None, args.url, args.task, None)]
+    if not jobs[0][2] and not args.preview:
         ap.error("--task is required with --url")
     personas = get_personas(args.personas)
     started = datetime.now()
-    out_dir = Path(args.out) / started.strftime("%Y%m%d-%H%M%S")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_root = Path(args.out) / started.strftime("%Y%m%d-%H%M%S")
+    out_root.mkdir(parents=True, exist_ok=True)
 
     if args.preview:
-        preview(personas, url, out_dir, not args.headed)
+        preview(personas, jobs[0][1], out_root, not args.headed)
         return
 
     from .agent import PersonaAgent
     from .llm import DEFAULT_MODELS, OllamaError, check_ollama
-    from .report import write_report
-    from .summarize import consolidate
 
     model = args.model or DEFAULT_MODELS[args.provider]
     client = None
@@ -112,10 +138,23 @@ def main() -> None:
             print("Note: a local model answers one request at a time, so --parallel gains little.\n")
 
     agent = PersonaAgent(make_backend, headless=not args.headed)
-    print(f"Testing {url}\nTask: {task}\nModel: {args.provider}:{model}\nPersonas: {', '.join(p.key for p in personas)}\n")
+    for name, url, task, setup in jobs:
+        out_dir = out_root / name if len(jobs) > 1 else out_root
+        out_dir.mkdir(parents=True, exist_ok=True)
+        run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started)
+    if len(jobs) > 1:
+        print(f"\nAll tasks done. Score them together: python evals/score_run.py {out_root}")
+
+
+def run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started) -> None:
+    from .report import write_report
+    from .summarize import consolidate
+
+    print(("\n=== Task: " + name + " ===\n" if name else "") +
+          f"Testing {url}\nTask: {task}\nModel: {args.provider}:{model}\nPersonas: {', '.join(p.key for p in personas)}\n")
 
     with ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
-        runs = list(pool.map(lambda p: agent.run(p, url, task, out_dir), personas))
+        runs = list(pool.map(lambda p: agent.run(p, url, task, out_dir, setup), personas))
 
     for r in runs:
         print(f"{r.persona_name:12} {r.outcome:20} {len(r.steps):3} actions {len(r.issues):3} issues  "
@@ -132,7 +171,7 @@ def main() -> None:
             print(f"Retry later without re-running the personas: python -m personatest.summarize {out_dir}")
 
     (out_dir / "run.json").write_text(json.dumps({
-        "url": url, "task": task, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None, "started": started.isoformat(),
+        "url": url, "task": task, "scenario": name, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None, "started": started.isoformat(),
         "runs": [r.to_dict() for r in runs],
         "findings": findings.model_dump() if findings else None,
     }, indent=2, ensure_ascii=False), encoding="utf-8")

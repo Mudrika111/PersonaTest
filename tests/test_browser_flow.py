@@ -135,6 +135,22 @@ def test_report_renders():
     assert "Kamala, 67" in html and "Icon-only cart" in html and "senior/step_01.jpg" in html
 
 
+
+def test_scenarios_start_with_item_in_bag():
+    from personatest.__main__ import BAG_SETUP, DEMO_SCENARIOS
+    assert set(DEMO_SCENARIOS) == {"shop", "bag", "checkout"}
+    with BrowserSession(PERSONAS["power_user"], init_script=BAG_SETUP) as br:
+        br.goto(f"{BASE}/index.html")
+        br.page.wait_for_timeout(1600)
+        assert not br.page.is_visible("#popup"), "the bag scenarios should skip the discount popup"
+        br.goto(f"{BASE}/cart.html")
+        text = br.page.inner_text("body")
+        assert "Cotton T-Shirt" in text and "Size M" in text, text[:400]
+        # the setup runs once per session: an emptied bag stays empty
+        br.page.evaluate("localStorage.setItem('cart', '[]')")
+        br.goto(f"{BASE}/cart.html")
+        assert "Your bag is empty" in br.page.inner_text("body")
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
