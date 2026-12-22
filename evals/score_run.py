@@ -26,6 +26,8 @@ import json
 import sys
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,22 +49,32 @@ class Judgement(BaseModel):
     matches: list[BugMatch]
 
 
-class OneBug(BaseModel):
+BUG_IDS = tuple(b["id"] for b in BUGS)
+
+
+class OneItem(BaseModel):
+    quote: str  # words copied from the item that show the match; checked in code
     reasoning: str
-    matched_ids: list[str]
+    bug: Literal[("none",) + BUG_IDS]  # type: ignore[valid-type]
 
 
-ONE_BUG_PROMPT = """A demo website has this deliberately planted usability bug:
+ONE_ITEM_PROMPT = """You are grading an automated usability-testing tool. A demo website has these deliberately
+planted usability bugs:
 
-{bug}
+{bugs}
 
-An automated usability-testing tool produced these items (id: title - description):
+The tool produced this one item:
 
-{items}
+"{item}"
 
-Which items describe this same problem? An item matches if a developer reading it would be led to this bug, even if it
-is worded differently or only describes the symptom. Most items will NOT match. First give one short sentence of
-reasoning, then list the matching ids (an empty list if none match)."""
+Which ONE planted bug does this item describe? It matches only if a developer reading the item would be led to that
+specific bug, even if it is worded differently or only describes the symptom. Vague complaints ("something does not
+work", "I am stuck") match nothing. If no bug clearly fits, answer "none"; that is a common and correct answer.
+First copy into `quote` the exact words from the item that show the match (or "" for none), then one short sentence of
+reasoning, then the bug id."""
+
+# A judge that credits one bug with this share of all items is not discriminating: flag the result.
+OVERMATCH_SHARE = 0.5
 
 
 JUDGE_PROMPT = """You are grading an automated usability-testing tool. A demo website has these deliberately planted bugs:
@@ -80,6 +92,30 @@ Do not match an item to a bug just because it is on the same page. One item can 
 clearly describes both. Give one short sentence of reasoning per bug."""
 
 
+def load_run(run_dir: Path) -> tuple[list[dict], list[dict], dict[str, dict]]:
+    """Reads one run, or a multi-task run (one sub-folder per task, from --scenario all).
+    Returns persona runs, issues and findings; in a multi-task run, ids get the task as a prefix
+    ("checkout/senior#2", "bag/F1") so they stay unique."""
+    if (run_dir / "run.json").exists():
+        parts = [("", run_dir / "run.json")]
+    else:
+        parts = [(d.name + "/", d / "run.json") for d in sorted(run_dir.iterdir()) if (d / "run.json").exists()]
+        if not parts:
+            raise SystemExit(f"No run.json in {run_dir} or its sub-folders.")
+    runs, issues, findings = [], [], {}
+    for prefix, f in parts:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        runs += data["runs"]
+        issues += [{**i, "id": prefix + i["id"]} for r in data["runs"] for i in r["issues"]]
+        for n, fd in enumerate((data.get("findings") or {}).get("findings", []), 1):
+            findings[f"{prefix}F{n}"] = fd
+    return runs, issues, findings
+
+
+def persona_of(item_id: str) -> str:
+    return item_id.rsplit("/", 1)[-1].split("#")[0]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
@@ -88,11 +124,9 @@ def main() -> None:
     ap.add_argument("--model", help="Defaults to claude-opus-5-5, or qwen2.5vl:3b with Ollama")
     args = ap.parse_args()
     run_dir = Path(args.run_dir)
-    data = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    runs, issues, findings = load_run(run_dir)
 
-    issues = [i for r in data["runs"] for i in r["issues"]]
-    findings = {f"F{n}": f for n, f in enumerate((data.get("findings") or {}).get("findings", []), 1)}
-    personas = [r["persona_key"] for r in data["runs"]]
+    personas = list(dict.fromkeys(r["persona_key"] for r in runs))
     if not issues and not findings:
         raise SystemExit("This run has no reported issues or findings to score.")
 
@@ -104,16 +138,29 @@ def main() -> None:
     if args.provider == "claude":
         import anthropic
         client = anthropic.Anthropic()
+    rejected_quotes = []
     if args.provider == "claude":
         judgement = structured(args.provider, model, JUDGE_PROMPT.format(bugs=bugs_txt, items=items_txt), Judgement, client)
     else:
-        # Small local models do much better with one simple question per bug than with the whole grid at once.
-        judgement = Judgement(matches=[])
-        for b in BUGS:
-            one = structured(args.provider, model, ONE_BUG_PROMPT.format(
-                bug=f"{b['title']} - {b['description']}", items=items_txt), OneBug, client)
-            judgement.matches.append(BugMatch(bug_id=b["id"], matched_ids=one.matched_ids, reasoning=one.reasoning))
-            print(f"  judged {b['id']}: {one.matched_ids}")
+        # A small model asked "which of these 30 items match bug X?" tends to list almost all of them.
+        # Asking about one item at a time, with a closed list of answers and a quote that code checks, works better.
+        texts = {i["id"]: f"{i['title']} - {i['what_happened']}" for i in issues}
+        texts |= {fid: f"{f['title']} - {f['what_happens']}" for fid, f in findings.items()}
+        per_bug: dict[str, list[str]] = {b: [] for b in BUG_IDS}
+        why: dict[str, list[str]] = {b: [] for b in BUG_IDS}
+        for item_id, text in texts.items():
+            one = structured(args.provider, model, ONE_ITEM_PROMPT.format(bugs=bugs_txt, item=text), OneItem, client)
+            quote_ok = len(one.quote.strip()) >= 4 and one.quote.strip().lower() in text.lower()
+            if one.bug != "none" and not quote_ok:
+                rejected_quotes.append(item_id)
+                print(f"  judged {item_id}: {one.bug} REJECTED (quote not found in the item)")
+                continue
+            print(f"  judged {item_id}: {one.bug}" + (f'  "{one.quote.strip()}"' if one.bug != "none" else ""))
+            if one.bug != "none":
+                per_bug[one.bug].append(item_id)
+                why[one.bug].append(f"{item_id}: {one.reasoning}")
+        judgement = Judgement(matches=[BugMatch(bug_id=b, matched_ids=per_bug[b], reasoning=" | ".join(why[b]))
+                                       for b in BUG_IDS])
     valid_ids = {i["id"] for i in issues} | set(findings)
     matches = {b["id"]: [] for b in BUGS}
     reasons = {}
@@ -124,7 +171,7 @@ def main() -> None:
 
     def how_found(bug: str, persona: str) -> str:
         ids = matches[bug]
-        if any(x.split("#")[0] == persona for x in ids if "#" in x):
+        if any(persona_of(x) == persona for x in ids if "#" in x):
             return "reported"
         if any(persona in findings[x].get("personas_affected", []) for x in ids if x in findings):
             return "review"
@@ -136,7 +183,10 @@ def main() -> None:
     matched = {x for ids in matches.values() for x in ids}
     unplanted = [(i["id"], i["title"]) for i in issues if i["id"] not in matched] + \
                 [(fid, f["title"]) for fid, f in findings.items() if fid not in matched]
-    completed = sum(r["outcome"] == "completed" for r in data["runs"])
+    completed = sum(r["outcome"] == "completed" for r in runs)
+
+    n_items = len(issues) + len(findings)
+    overmatched = [b for b, ids in matches.items() if n_items >= 4 and len(ids) / n_items >= OVERMATCH_SHARE]
 
     result = {
         "run": str(run_dir), "judge_model": f"{args.provider}:{model}",
@@ -146,8 +196,9 @@ def main() -> None:
         "missed": [b["id"] for b in BUGS if b["id"] not in after_review],
         "issues_reported": len(issues), "findings": len(findings),
         "unplanted": [{"id": i, "title": t} for i, t in unplanted],
-        "task_completion": f"{completed}/{len(data['runs'])}",
+        "task_completion": f"{completed}/{len(runs)}",
         "matrix": matrix, "matches": matches, "reasoning": reasons,
+        "judge_overmatched": overmatched, "rejected_quotes": rejected_quotes,
     }
     labels_file = run_dir / "labels.json"
     if labels_file.exists():
@@ -163,6 +214,9 @@ def main() -> None:
     (run_dir / "eval.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
 
     print(f"\nJudge: {result['judge_model']}")
+    if overmatched:
+        print(f"WARNING: the judge matched {', '.join(overmatched)} to half or more of all items. "
+              "It is not discriminating; do not trust these numbers without a hand check.")
     print(f"Reported by personas:  {len(reported)}/{len(BUGS)} planted bugs ({result['reported_detection_rate']:.0%})")
     print(f"Found after review:    {len(after_review)}/{len(BUGS)} planted bugs ({result['after_review_detection_rate']:.0%})")
     print(f"Items: {len(issues)} reported issues, {len(findings)} merged findings; {len(unplanted)} match no planted bug")
