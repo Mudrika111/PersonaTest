@@ -14,7 +14,6 @@ PersonaTest takes a URL and a task, such as *"buy a blue t-shirt in size M"*, an
 
 Each persona thinks aloud, rates its frustration at every step, and reports problems as it encounters them. The output is an HTML report with step-by-step screenshots, frustration curves, and a prioritised list of recommended fixes.
 
-
 ## Motivation
 
 Automated tests verify that a site **works**: *does the Buy button submit the order?* They rarely verify that people can **use** it: *can a 67-year-old find the Buy button?* Usability testing with real participants is slow and expensive, so many small teams skip it, and accessibility is the area most often left out.
@@ -151,6 +150,10 @@ The default model is `claude-opus-5-5` at `--effort medium`. To reduce cost, use
 Because small local models cannot use native tool calling reliably, each reply from Ollama is constrained to a single JSON object matching a schema. Small models also tend to repeat their own earlier replies rather than react to the page, so the local model never sees its past replies: each turn it receives one fresh message containing the task, a compact log of previous steps and their results, and the current screen. The browser layer, personas, report, and evaluation are otherwise identical.
 
 Expect local runs to be considerably slower and less capable than Claude, particularly without a GPU (tens of seconds per step on a laptop CPU). Start with one or two personas, and use `--model` to try a larger model such as `qwen2.5vl:7b` if your hardware allows.
+
+### Option C: free GPU on Kaggle
+
+No GPU? [notebooks/personatest_kaggle.ipynb](notebooks/personatest_kaggle.ipynb) runs the whole project on a free Kaggle GPU, using Ollama with the larger `qwen2.5vl:7b` model. Import the notebook into Kaggle, turn on **GPU** and **Internet** in the notebook settings, and run all cells. The report comes back as a zip in the Output panel.
 
 ## Usage
 
