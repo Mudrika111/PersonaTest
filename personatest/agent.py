@@ -151,7 +151,10 @@ class PersonaAgent:
         self.headless = headless
         self.log = log
 
-    def run(self, persona: Persona, url: str, task: str, out_dir: Path, init_script: str | None = None) -> PersonaRun:
+    def run(self, persona: Persona, url: str, task: str, out_dir: Path, init_script: str | None = None,
+            done_url: str | None = None) -> PersonaRun:
+        """done_url: part of the address of the page that proves the task is done. When given, a
+        "completed" claim made anywhere else is refused and the persona carries on."""
         run = PersonaRun(persona.key, persona.name, persona.tagline)
         backend = self.make_backend()
         shots = out_dir / persona.key
@@ -187,6 +190,11 @@ class PersonaAgent:
                             self._record_issue(run, br, shots, persona, a, actions, "during")
                             results.append(Result(call, "Noted. Continue."))
                         elif call.name == "finish":
+                            if a.get("outcome") == "completed" and done_url and done_url not in br.page.url:
+                                results.append(Result(call, "You are not done yet: this page does not confirm that the task "
+                                                      "succeeded. Look at the page again and carry on, or finish as gave_up.",
+                                                      is_error=True))
+                                continue
                             run.outcome = a.get("outcome") if a.get("outcome") in ("completed", "gave_up", "blocked") else "gave_up"
                             run.summary = str(a.get("summary", ""))
                             results.append(Result(call, "Session ended."))
@@ -209,6 +217,11 @@ class PersonaAgent:
                             history.append((call.name, json.dumps(args, sort_keys=True), br.page.url))
                             result += loop_feedback(history, changed=obs.text != before)
                             results.append(Result(call, result + "\n\n" + obs.text, obs.image))
+                            if done_url and done_url in br.page.url and not finished:
+                                # The page itself proves success: don't let the persona wander off afterwards.
+                                run.outcome, run.summary = "completed", f"Reached the confirmation page ({br.page.url})."
+                                finished = True
+                                break
                         else:
                             results.append(Result(call, f"Unknown action {call.name}.", is_error=True))
                     backend.add_results(results)

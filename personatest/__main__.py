@@ -35,11 +35,11 @@ BAG_SETUP = """if (!sessionStorage.getItem("ptSetup")) {
 # Like a usability study, the demo can test separate parts of the journey, so that a persona who gets
 # stuck early does not hide the problems on later pages.
 DEMO_SCENARIOS = {
-    "shop": {"start": "index.html", "setup": None, "task": DEMO_TASK},
-    "bag": {"start": "product.html?id=1", "setup": BAG_SETUP,
+    "shop": {"start": "index.html", "setup": None, "task": DEMO_TASK, "done": "success.html"},
+    "bag": {"start": "product.html?id=1", "setup": BAG_SETUP, "done": "checkout.html",
             "task": "You have already put a blue cotton t-shirt in size M in your bag. "
                     "Open your bag and continue to the page where you enter your delivery details."},
-    "checkout": {"start": "checkout.html", "setup": BAG_SETUP,
+    "checkout": {"start": "checkout.html", "setup": BAG_SETUP, "done": "success.html",
                  "task": "You have a blue cotton t-shirt in size M in your bag and you are on the checkout page. "
                          "Fill in your details and place the order. Pay with cash on delivery."},
 }
@@ -98,9 +98,9 @@ def main() -> None:
     if args.demo:
         names = list(DEMO_SCENARIOS) if args.scenario == "all" else [args.scenario]
         jobs = [(n, f"{base}/{DEMO_SCENARIOS[n]['start']}", args.task or DEMO_SCENARIOS[n]["task"],
-                 DEMO_SCENARIOS[n]["setup"]) for n in names]
+                 DEMO_SCENARIOS[n]["setup"], None if args.task else DEMO_SCENARIOS[n]["done"]) for n in names]
     else:
-        jobs = [(None, args.url, args.task, None)]
+        jobs = [(None, args.url, args.task, None, None)]
     if not jobs[0][2] and not args.preview:
         ap.error("--task is required with --url")
     personas = get_personas(args.personas)
@@ -138,15 +138,15 @@ def main() -> None:
             print("Note: a local model answers one request at a time, so --parallel gains little.\n")
 
     agent = PersonaAgent(make_backend, headless=not args.headed)
-    for name, url, task, setup in jobs:
+    for name, url, task, setup, done in jobs:
         out_dir = out_root / name if len(jobs) > 1 else out_root
         out_dir.mkdir(parents=True, exist_ok=True)
-        run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started)
+        run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started, done)
     if len(jobs) > 1:
         print(f"\nAll tasks done. Score them together: python evals/score_run.py {out_root}")
 
 
-def run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started) -> None:
+def run_job(args, agent, personas, model, client, name, url, task, setup, out_dir, started, done=None) -> None:
     from .report import write_report
     from .summarize import consolidate
 
@@ -154,7 +154,7 @@ def run_job(args, agent, personas, model, client, name, url, task, setup, out_di
           f"Testing {url}\nTask: {task}\nModel: {args.provider}:{model}\nPersonas: {', '.join(p.key for p in personas)}\n")
 
     with ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
-        runs = list(pool.map(lambda p: agent.run(p, url, task, out_dir, setup), personas))
+        runs = list(pool.map(lambda p: agent.run(p, url, task, out_dir, setup, done), personas))
 
     for r in runs:
         print(f"{r.persona_name:12} {r.outcome:20} {len(r.steps):3} actions {len(r.issues):3} issues  "

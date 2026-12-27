@@ -129,7 +129,35 @@ def test_stuck_and_exit_interviews():
     server.shutdown()
 
 
+def test_false_completion_is_refused():
+    claim = {"thought": "Done!", "frustration": 1, "action": "finish", "outcome": "completed", "summary": "Order placed."}
+    server = start_fake([
+        claim,  # still on the start page: refused
+        {"thought": "Hmm, not done.", "frustration": 4, "action": "finish", "outcome": "gave_up", "summary": "Could not order."},
+        {"thought": "Nothing new.", "frustration": 4, "action": "finish", "outcome": "gave_up", "summary": "Nothing new."},
+    ])
+    persona = Persona(key="tester", name="Test, 30", tagline="t", description="A tester.", details={"name": "T"}, max_steps=10)
+    run = PersonaAgent(lambda: OllamaBackend("qwen2.5vl:3b"), log=lambda *_: None).run(
+        persona, SITE, "Buy a shirt", Path(tempfile.mkdtemp()), done_url="success.html")
+    assert run.error is None, run.error
+    assert run.outcome == "gave_up", run.outcome
+    assert "You are not done yet" in json.dumps(REQUESTS[1]["messages"]), "the refusal must reach the model"
+    server.shutdown()
+
+
+def test_reaching_done_page_completes():
+    server = start_fake([{"thought": "Let me look.", "frustration": 1, "action": "wait", "seconds": 1}])
+    persona = Persona(key="tester", name="Test, 30", tagline="t", description="A tester.", details={"name": "T"}, max_steps=10)
+    run = PersonaAgent(lambda: OllamaBackend("qwen2.5vl:3b"), log=lambda *_: None).run(
+        persona, SITE, "Look around", Path(tempfile.mkdtemp()), done_url="127.0.0.1")  # already on the "done" page
+    assert run.error is None, run.error
+    assert run.outcome == "completed" and len(run.steps) == 1, (run.outcome, len(run.steps))
+    assert len(REQUESTS) == 1, "no exit interview after a real success"
+    server.shutdown()
+
+
 if __name__ == "__main__":
-    for t in (test_ollama_loop, test_loop_feedback, test_stuck_and_exit_interviews):
+    for t in (test_ollama_loop, test_loop_feedback, test_stuck_and_exit_interviews, test_false_completion_is_refused,
+              test_reaching_done_page_completes):
         t()
         print("PASS", t.__name__)

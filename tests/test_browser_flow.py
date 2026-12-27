@@ -151,6 +151,26 @@ def test_scenarios_start_with_item_in_bag():
         br.goto(f"{BASE}/cart.html")
         assert "Your bag is empty" in br.page.inner_text("body")
 
+
+def test_go_back_stays_on_site_and_dropdown_shows_choice():
+    from personatest.__main__ import BAG_SETUP
+    for key in ("power_user", "screen_reader"):
+        with BrowserSession(PERSONAS[key], init_script=BAG_SETUP) as br:
+            br.goto(f"{BASE}/checkout.html")
+            br.observe()
+            # a session that starts on this page has nowhere to go back to: it must not land on a blank tab
+            assert "no previous page" in br.act("go_back", {})
+            assert br.page.url.endswith("checkout.html"), br.page.url
+            obs = br.observe()
+            sel = next(e for e in br.elements.values() if e["role"] == "dropdown")
+            act(br, "select_option", element_id=sel["id"], option="COD")
+            obs = br.observe()
+            sel = next(e for e in br.elements.values() if e["role"] == "dropdown")
+            # the persona must see the chosen option by its name, not the hidden value "cod"
+            assert sel["value"] == "COD", sel
+            assert "'COD'" in obs.text, obs.text[:600]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

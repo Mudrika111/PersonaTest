@@ -116,7 +116,8 @@ OBSERVE_JS = r"""
       id, tag, role, type: el.type || '',
       name: accName(el), text: visibleText(el),
       placeholder: el.getAttribute('placeholder') || '',
-      value: ['input', 'textarea', 'select'].includes(tag) ? (el.value || '') : '',
+      value: tag === 'select' ? (el.value ? clean(el.selectedOptions[0].text) : '')
+             : ['input', 'textarea'].includes(tag) ? (el.value || '') : '',
       options, disabled: !!el.disabled,
       inViewport: r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw,
     });
@@ -418,8 +419,14 @@ class BrowserSession:
             self.page.evaluate("dy => window.scrollBy(0, Math.round(window.innerHeight * dy))", dy)
             return "Scrolled."
         if name == "go_back":
+            start = self.page.url
             self.page.go_back()
-            return "Went back."
+            if self.page.url in ("about:blank", "") or not self.page.url.startswith("http"):
+                # The session opened directly on this page: "back" would leave the website for a blank tab.
+                self.page.go_forward()
+                self._settle()
+                return "There is no previous page: this is the first page you opened."
+            return "Went back." if self.page.url != start else "Nothing happened."
         if name == "wait":
             secs = max(1, min(10, int(a.get("seconds", 3))))
             self.page.wait_for_timeout(secs * 1000)

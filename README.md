@@ -155,6 +155,22 @@ Expect local runs to be considerably slower and less capable than Claude, partic
 
 No GPU? [notebooks/personatest_kaggle.ipynb](notebooks/personatest_kaggle.ipynb) runs the whole project on a free Kaggle GPU, using Ollama with the larger `qwen2.5vl:7b` model. Import the notebook into Kaggle, turn on **GPU** and **Internet** in the notebook settings, and run all cells. The report comes back as a zip in the Output panel.
 
+## Web app
+
+Prefer clicking to typing commands? A small [Streamlit](https://streamlit.io) app starts tests, shows the personas' progress live, and lets you browse every run: outcomes, frustration curves, each problem with its screenshot, the full report, and the score against the planted bugs. It can also import the results zip from the Kaggle notebook.
+
+```powershell
+pip install -r requirements-app.txt
+streamlit run app.py
+```
+
+<p>
+  <img src="docs/images/app-new-test.png" alt="PersonaTest web app: start a test by choosing the demo shop or your own website, a task, personas and the AI model" width="49%">
+  <img src="docs/images/app-results.png" alt="PersonaTest web app: results of a run with outcomes per persona and frustration curves" width="49%">
+</p>
+
+The app runs the same command-line tool in the background and reads the run folders it writes, so both always agree.
+
 ## Usage
 
 ```powershell
