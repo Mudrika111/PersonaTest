@@ -79,11 +79,13 @@ def main() -> None:
     src.add_argument("--url", help="Website to test")
     src.add_argument("--demo", action="store_true", help="Serve and test the bundled demo shop")
     ap.add_argument("--task", help="What each persona should try to do")
-    ap.add_argument("--personas", default="all", help="Comma-separated keys: senior,screen_reader,impatient_mobile,low_english,power_user")
+    ap.add_argument("--personas", default="all", help="Comma-separated keys: senior,screen_reader,impatient_mobile,low_english,power_user. "
+                    "Or 'generic' on its own: the no-persona baseline agent")
     ap.add_argument("--provider", choices=["claude", "ollama"], default="claude",
                     help="claude = Claude API (needs a key); ollama = free local open-source model")
     ap.add_argument("--model", help="Defaults to claude-opus-5-5, or qwen2.5vl:3b with --provider ollama")
     ap.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"], help="Claude only")
+    ap.add_argument("--think", action="store_true", help="Ollama only: let a thinking model reason before each step (slower)")
     ap.add_argument("--parallel", type=int, default=1, help="Personas to run at the same time")
     ap.add_argument("--out", default="runs", help="Folder for reports")
     ap.add_argument("--headed", action="store_true", help="Show the browser windows")
@@ -130,7 +132,7 @@ def main() -> None:
         from .backends import OllamaBackend
 
         try:
-            check_ollama(model)
+            check_ollama(model, args.think)
         except OllamaError as e:
             raise SystemExit(str(e)) from None
         make_backend = lambda: OllamaBackend(model)  # noqa: E731
@@ -171,7 +173,8 @@ def run_job(args, agent, personas, model, client, name, url, task, setup, out_di
             print(f"Retry later without re-running the personas: python -m personatest.summarize {out_dir}")
 
     (out_dir / "run.json").write_text(json.dumps({
-        "url": url, "task": task, "scenario": name, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None, "started": started.isoformat(),
+        "url": url, "task": task, "scenario": name, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None,
+        "think": args.think if args.provider == "ollama" else None, "started": started.isoformat(),
         "runs": [r.to_dict() for r in runs],
         "findings": findings.model_dump() if findings else None,
     }, indent=2, ensure_ascii=False), encoding="utf-8")

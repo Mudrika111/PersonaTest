@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from dataclasses import dataclass, field
 
 from .llm import ollama_chat
@@ -281,15 +282,24 @@ def _to_call(n: int, data: dict) -> ToolCall | None:
     return ToolCall(f"call_{n}", name, inp)
 
 
-def _describe(call: ToolCall) -> str:
-    """One short line describing an action, written in the second person."""
+def _label(observation: str, element_id) -> str:
+    """How an element was listed on the screen, e.g. [7] button "Add to bag". Numbers change on every
+    screen, so a log of bare numbers would mean nothing a step later."""
+    m = re.search(rf"^\[{element_id}\] (.+)$", observation, re.M)
+    return f"[{element_id}] {m.group(1)[:80]}" if m else f"[{element_id}]"
+
+
+def _describe(call: ToolCall, observation: str = "") -> str:
+    """One short line describing an action, written in the second person.
+    `observation` is the screen on which the action was chosen."""
     a = call.input
+    el = _label(observation, a.get("element_id"))
     if call.name == "click":
-        return f"You clicked [{a.get('element_id')}]."
+        return f"You clicked {el}."
     if call.name == "type_text":
-        return f"You typed '{a.get('text', '')}' into [{a.get('element_id')}]" + (" and pressed Enter." if a.get("press_enter") else ".")
+        return f"You typed '{a.get('text', '')}' into {el}" + (" and pressed Enter." if a.get("press_enter") else ".")
     if call.name == "select_option":
-        return f"You chose '{a.get('option', '')}' in [{a.get('element_id')}]."
+        return f"You chose '{a.get('option', '')}' in {el}."
     if call.name == "scroll":
         return f"You scrolled {a.get('direction', 'down')}."
     if call.name == "go_back":
@@ -374,7 +384,7 @@ class OllamaBackend:
                 self.log.append(_describe(r.call))
                 continue
             self.steps += 1
-            self.log.append(f"Step {self.steps}: {_describe(r.call)} Result: {head}")
+            self.log.append(f"Step {self.steps}: {_describe(r.call, self.observation)} Result: {head}")
             if obs:
                 self.observation = obs
                 self.image = r.image

@@ -291,7 +291,7 @@ def show_score(run: Path) -> None:
         st.info("This run has not been scored yet.")
     provider = st.radio("Judge", ["ollama", "claude"], horizontal=True,
                         format_func={"ollama": "Local model (free)", "claude": "Claude API (paid)"}.get)
-    model = st.text_input("Judge model", DEFAULT_MODELS[provider] if provider == "claude" else data.get("model", "qwen2.5vl:3b"))
+    model = st.text_input("Judge model", DEFAULT_MODELS[provider] if provider == "claude" else data["model"] if data.get("provider") == "ollama" else DEFAULT_MODELS["ollama"])
     if st.button("Score this run against the planted bugs"):
         with st.spinner("The judge is reading every reported problem..."):
             out = subprocess.run([sys.executable, "evals/score_run.py", str(run), "--provider", provider, "--model", model],

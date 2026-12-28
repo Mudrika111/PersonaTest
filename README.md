@@ -188,10 +188,11 @@ python -m personatest --demo --preview
 | `--url URL` | Website to test | |
 | `--demo` | Serve and test the bundled demo shop | |
 | `--task TEXT` | What each persona should try to do | |
-| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user` | `all` |
+| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user`. Or `generic` on its own: the no-persona [baseline](#baselines) | `all` |
 | `--provider` | `claude` or `ollama` | `claude` |
 | `--model` | Model name | `claude-opus-5-5` / `qwen2.5vl:3b` |
 | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` (Claude only) | `medium` |
+| `--think` | Ollama only: let a thinking model reason before each step (slower) | off |
 | `--parallel N` | Number of personas to run concurrently | `1` |
 | `--out DIR` | Output folder for reports | `runs` |
 | `--headed` | Show browser windows | off |
@@ -232,6 +233,27 @@ Because the same bug can be described in many different ways, string matching is
 
 To validate the judge itself, label one run's matches by hand and compare them with `eval.json`.
 
+### Baselines
+
+A detection rate means little on its own, so two simpler tools are scored on the same ten bugs:
+
+| Baseline | Question it answers | How it runs |
+|---|---|---|
+| **axe-core** | Would a free rule-based checker have been enough? | No AI. A script walks it through every page and state of the shop (loading, popup open, item added, failed checkout) on a desktop and a phone screen. |
+| **Single generic agent** | Do the personas add anything over one ordinary agent? | Same model, browser, tools, loop and interviews, but told only to test the site, with no person to play. It gets 35 actions, the most any persona has, and a phone number written with `+91` and spaces, so bug B4 is within its reach. |
+
+```powershell
+python evals/axe_baseline.py                                      # free, about 15 seconds
+python -m personatest --demo --provider ollama --personas generic # or --provider claude
+python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run>
+```
+
+`compare.py` scores each run from its `labels.json`, or from the judge's `eval.json` if there are no labels (marked "judge only"). Compare agent runs only when they use the same model and the same version of the code.
+
+axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseline.py](evals/axe_baseline.py). It gets full credit for two partial matches: for B2 it sees the low contrast but not the competing promo button, and for B3 it sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes.
+
+**Not a like-for-like budget:** five personas have up to 125 actions in total and the generic agent has 35. If the personas win, part of that may come from extra attempts rather than from the personas themselves.
+
 ### Results
 
 All detection rates below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
@@ -241,9 +263,15 @@ All detection rates below were verified by hand: each match proposed by the judg
 | Neha only, after the fixes below | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 2/10 (popup, size options) | 0/1 | 18 min | $0 |
 | All five personas | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 3/10 (slow loading, pale "Add to bag", size options) | 0/5 | 79 min | $0 |
 | All five personas | Ollama `qwen2.5vl:7b`, free Kaggle T4 GPU | 4/10 (popup, size options, no feedback after "Add to bag", pale "Add to bag"\*) | merge step failed (fixed since) | 0/5 | 9 min | $0 |
+| Baseline: axe-core 4.14.1 | none (rule-based) | 3/10 (icon-only cart button, pale "Add to bag"†, unlabelled payment dropdown†) | n/a | n/a | 14 s | $0 |
+| Baseline: single generic agent | Ollama `qwen2.5vl:3b`, laptop CPU | 1/10 (popup\*) | 1/10 | 0/1 | 24 min | $0 |
 | All five personas | Claude `claude-opus-5-5` | *Pending* | | | | |
 
-\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain.
+\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain. For the generic agent, it said a promotional offer was showing instead of the products, but not that the popup was hard to close.
+
+† Partial match, given full credit (see [Baselines](#baselines)).
+
+The generic agent ran on newer code than the five-persona runs above (it is also asked what went wrong when stuck or leaving), so those rows do not show which approach is better.
 
 In the five-persona run, Riya's session terminated at step 11 due to a race between page navigation and screen capture; this has since been fixed. The local 3B judge agreed with the manual review on only 40–50% of bugs, mostly by crediting bugs that no persona had found, so local scores should always be verified by hand.
 
@@ -265,6 +293,7 @@ The test suite requires no API key and runs on every push via GitHub Actions ([.
 python tests/test_browser_flow.py   # Scripted checkout through the browser layer; verifies the planted bugs behave as intended
 python tests/test_agent_loop.py     # Real agent loop against a mock Claude API; validates every request's structure
 python tests/test_ollama_backend.py # Same loop against a mock Ollama server; validates the JSON protocol and context trimming
+python tests/test_baselines.py      # axe-core on the demo shop, the generic agent's prompts, and the comparison table
 ```
 
 ## Project structure
@@ -281,7 +310,7 @@ personatest/
   report.py       HTML report generation
   __main__.py     Command-line interface
 demo_site/        Demo shop with planted bugs and answer key
-evals/            Scoring against the planted bugs
+evals/            Scoring against the planted bugs, baselines, comparison table (axe-core is vendored, MPL-2.0)
 tests/            Tests that require no API key
 docs/images/      README screenshots
 ```
@@ -294,7 +323,7 @@ docs/images/      README screenshots
 | Two model backends behind a common interface: hosted (Claude) and local open-source (Ollama) | [personatest/backends.py](personatest/backends.py) |
 | Constrained decoding: local model replies forced to match a JSON schema | `ACTION_SCHEMA` in backends.py |
 | Context management for small models: each turn is a fresh prompt built from a compact action log, never the model's own past replies | `OllamaBackend._messages` |
-| Loop detection: the agent is notified when nothing changed or when it repeats itself | `loop_feedback` in agent.py |
+| Loop detection: the agent is notified when nothing changed (in the text or the screenshot) or when it repeats itself | `loop_feedback` in agent.py |
 | Stuck and exit interviews: a persona that loops or leaves without finishing is asked what went wrong; for the local model the answer is constrained to a problem report. Answers are labelled so scoring can tell them apart. | `_interview` in agent.py, `ISSUE_SCHEMA` in backends.py |
 | Vision: screenshots as model input | `Observation` in [personatest/browser.py](personatest/browser.py) |
 | Set-of-marks prompting (numbered tags on elements) | `BADGES_JS` in browser.py |

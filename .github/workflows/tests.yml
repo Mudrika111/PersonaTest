@@ -21,3 +21,4 @@ jobs:
           python tests/test_browser_flow.py
           python tests/test_agent_loop.py
           python tests/test_ollama_backend.py
+          python tests/test_baselines.py

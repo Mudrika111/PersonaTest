@@ -40,6 +40,8 @@ def system_prompt(p: Persona) -> str:
             "yellow numbers on clickable things, plus a list of those things. The numbers exist only so you "
             "can say what you click; the real person does not see them. Judge the page by how it looks."
         )
+    if not p.role_play:
+        return generic_prompt(p, senses)
     return f"""You are role-playing a real person in a usability study of a website. Stay in character the whole time.
 
 WHO YOU ARE
@@ -55,6 +57,22 @@ RULES
 - The moment something confuses you, slows you down, blocks you, or makes you unsure, report it as an issue and describe concretely what you experienced. Report each distinct problem once.
 - Finish when the task is done, or when this person would realistically give up (frustration 9 or more, or stuck with no idea what to do).
 - You have at most {p.max_steps} actions before you run out of patience.
+- Use only the personal details given in your task. Never invent other personal data."""
+
+
+def generic_prompt(p: Persona, senses: str) -> str:
+    """The baseline agent: same rules and reporting duties as a persona, minus the person."""
+    return f"""You are an AI agent testing the usability and accessibility of a website by carrying out a task on it.
+
+HOW YOU EXPERIENCE THE WEBSITE
+{senses}
+
+RULES
+- Act one step at a time: one action per turn.
+- In every action, give `thought` (your reasoning) and `frustration` (0-10: how hard the website is making the task).
+- The moment you notice something that could confuse, slow down or block users, report it as an issue and describe it concretely. Report each distinct problem once.
+- Finish when the task is done, or when you are stuck with no idea what to do.
+- You have at most {p.max_steps} actions.
 - Use only the personal details given in your task. Never invent other personal data."""
 
 
@@ -76,11 +94,14 @@ def repeat_count(history: list, period: int) -> int:
     return n
 
 
-def loop_feedback(history: list, changed: bool) -> str:
+def loop_feedback(history: list, changed: bool, looks_changed: bool = False) -> str:
     """Feedback the loop adds to an action's result, so the model notices
-    when nothing happened or when it is going round in circles."""
+    when nothing happened or when it is going round in circles.
+    changed: the page's text or controls differ. looks_changed: only the picture differs."""
     notes = []
-    if not changed:
+    if not changed and looks_changed:
+        notes.append("The page looks almost the same; only something small changed in how it looks.")
+    elif not changed:
         notes.append("Nothing visible changed on the page after that action.")
     if repeat_count(history, 1) >= 3 or repeat_count(history, 2) >= 2:
         notes.append("You have now repeated the same action(s) several times on this page without getting closer to "
@@ -122,6 +143,20 @@ STUCK_QUESTION = ("Pause. You have now done the same thing {n} times and it is n
 EXIT_QUESTION = ("The session is over: this person is leaving without finishing the task. In their own words, what "
                  "stopped them or slowed them down? Use report_issue for each problem they have not reported yet "
                  "(what they tried, what they expected, what happened). If there is nothing new to report, call finish.")
+
+
+def plain(text: str, p: Persona) -> str:
+    """The loop's messages speak to a person in character; reword them for the baseline agent."""
+    if p.role_play:
+        return text
+    for a, b in (("As this person, what", "What"), ("this person is leaving", "you are stopping"),
+                 ("In their own words, what stopped them or slowed them down?", "What stopped you or slowed you down?"),
+                 ("they have not reported yet (what they tried, what they expected",
+                  "you have not reported yet (what you tried, what you expected"),
+                 ("Stay in character and continue", "Continue"),
+                 ("This person has only 3 actions of patience left", "You have only 3 actions left")):
+        text = text.replace(a, b)
+    return text
 
 
 @dataclass
@@ -175,13 +210,18 @@ class PersonaAgent:
                     if refusal:
                         run.outcome, run.error = "error", refusal
                         break
+                    if run.model_calls > 3 * persona.max_steps:
+                        # Reporting is free, so a model could report forever without ever acting.
+                        run.outcome, run.summary = "ran_out_of_patience", "Kept talking without getting anywhere."
+                        break
                     if not calls:
                         nudges += 1
                         if nudges > 3:
                             run.outcome, run.error = "error", "The agent stopped choosing valid actions."
                             break
-                        backend.nudge("Stay in character and continue with one action. Finish if you are done or giving up.")
+                        backend.nudge(plain("Stay in character and continue with one action. Finish if you are done or giving up.", persona))
                         continue
+                    nudges = 0
 
                     results, finished = [], False
                     for call in calls:
@@ -212,10 +252,11 @@ class PersonaAgent:
                             run.steps.append(Step(actions, call.name, args, str(a.get("thought", "")), frustration,
                                                   result, br.page.url, shot))
                             self.log(f"  [{persona.key}] {actions:02d} {call.name} {args} | frustration {frustration} | {a.get('thought', '')}")
-                            before = obs.text
+                            before = obs
                             obs = br.observe()
                             history.append((call.name, json.dumps(args, sort_keys=True), br.page.url))
-                            result += loop_feedback(history, changed=obs.text != before)
+                            result += loop_feedback(history, changed=obs.text != before.text,
+                                                    looks_changed=obs.image != before.image)
                             results.append(Result(call, result + "\n\n" + obs.text, obs.image))
                             if done_url and done_url in br.page.url and not finished:
                                 # The page itself proves success: don't let the persona wander off afterwards.
@@ -241,7 +282,7 @@ class PersonaAgent:
                         self._interview(backend, run, br, shots, persona, actions, EXIT_QUESTION, "exit")
                         break
                     if remaining == 3 and not warned:
-                        backend.warn("This person has only 3 actions of patience left. Report any problems you have not reported yet.")
+                        backend.warn(plain("This person has only 3 actions of patience left. Report any problems you have not reported yet.", persona))
                         warned = True
         except Exception as e:  # API error, Ollama down, browser crash: keep the other personas going
             run.outcome, run.error = "error", f"{type(e).__name__}: {e}"
@@ -269,7 +310,7 @@ class PersonaAgent:
         Returns how many issues were reported."""
         added = 0
         for _ in range(rounds):
-            calls, refusal = backend.ask(question)
+            calls, refusal = backend.ask(plain(question, persona))
             run.model_calls += 1
             if refusal or not calls:
                 break
