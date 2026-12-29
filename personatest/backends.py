@@ -227,6 +227,10 @@ ACTION_SCHEMA = {
 
 # For direct questions to a small model: constrained decoding makes the reply
 # a report_issue, so the model cannot answer a question with another click.
+# Used for one turn after a repeated report: the next reply has to be an action (or finish).
+NO_REPORT_SCHEMA = {**ACTION_SCHEMA, "properties": {**ACTION_SCHEMA["properties"],
+                                                    "action": {"type": "string", "enum": ACTIONS + ["finish"]}}}
+
 ISSUE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -329,6 +333,8 @@ class OllamaBackend:
         self.observation = ""
         self.image: bytes | None = None
         self.notes: list[str] = []
+        self.reported: list[str] = []  # titles, always shown: the log only keeps the latest steps
+        self.just_repeated = False
         self.usage = Usage()
         self.n = 0
         self.steps = 0
@@ -343,6 +349,9 @@ class OllamaBackend:
             older = len(self.log) - self.LOG_LINES
             lines = ([f"({older} earlier steps not shown)"] if older > 0 else []) + self.log[-self.LOG_LINES:]
             parts.append("WHAT YOU HAVE DONE SO FAR (oldest first):\n" + "\n".join(lines))
+        if self.reported:
+            parts.append("PROBLEMS YOU HAVE ALREADY REPORTED (do not report these again):\n"
+                         + "\n".join(f"- {t}" for t in self.reported))
         parts += self.notes
         parts.append("WHAT YOU SEE NOW:\n" + self.observation)
         parts.append(final)
@@ -352,7 +361,7 @@ class OllamaBackend:
         return [{"role": "system", "content": self.system}, msg]
 
     def decide(self) -> tuple[list[ToolCall], str | None]:
-        return self._call(self._messages(), ACTION_SCHEMA)
+        return self._call(self._messages(), NO_REPORT_SCHEMA if self.just_repeated else ACTION_SCHEMA)
 
     def ask(self, question: str) -> tuple[list[ToolCall], str | None]:
         """A direct question (stuck / exit interview), asked last so it is the
@@ -377,11 +386,16 @@ class OllamaBackend:
         return ([call] if call else []), None
 
     def add_results(self, results: list[Result]) -> None:
-        self.notes = []
+        self.notes, self.just_repeated = [], False
         for r in results:
             head, _, obs = r.text.partition("\n\n")
             if r.call.name == "report_issue":
-                self.log.append(_describe(r.call))
+                if r.is_error:  # a repeat: say so, and keep it out of the log
+                    self.notes.append(r.text)
+                    self.just_repeated = True
+                elif r.text.startswith("Noted"):
+                    self.log.append(_describe(r.call))
+                    self.reported.append(str(r.call.input.get("title", "")))
                 continue
             self.steps += 1
             self.log.append(f"Step {self.steps}: {_describe(r.call, self.observation)} Result: {head}")

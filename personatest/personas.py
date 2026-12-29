@@ -4,7 +4,7 @@ how patient it is, and how it thinks."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)
@@ -128,17 +128,25 @@ GENERIC = Persona(
     role_play=False,
 )
 
+# The same baseline with the personas' budget: five separate generic sessions, each with the step limit and the
+# checkout details of the persona it stands in for. What is left out is the character, the device, the network
+# and the screen reader, so a comparison shows what those add at an equal number of attempts.
+GENERIC_TEAM = [replace(GENERIC, key=f"generic{n}", name=f"Generic {n}", details=p.details, max_steps=p.max_steps)
+                for n, p in enumerate(PERSONAS.values(), 1)]
+
 
 def get_personas(keys: str | None) -> list[Persona]:
     if keys and keys.strip() == GENERIC.key:
         return [GENERIC]
+    if keys and keys.strip() == "generic5":
+        return list(GENERIC_TEAM)
     if not keys or keys == "all":
         return list(PERSONAS.values())
     chosen = []
     for k in (k.strip() for k in keys.split(",")):
-        if k == GENERIC.key:
+        if k in (GENERIC.key, "generic5"):
             # The merge step reads all sessions together, so mixing would leak persona findings into the baseline.
-            raise SystemExit("Run the baseline on its own: --personas generic")
+            raise SystemExit(f"Run the baseline on its own: --personas {k}")
         if k not in PERSONAS:
             raise SystemExit(f"Unknown persona '{k}'. Choose from: {', '.join(PERSONAS)}")
         chosen.append(PERSONAS[k])

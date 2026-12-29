@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 
 from .agent import PersonaRun
-from .personas import GENERIC, PERSONAS
+from .personas import GENERIC, GENERIC_TEAM, PERSONAS
 
 OUTCOME_STYLE = {
     "completed": ("Completed", "#15803d", "#dcfce7"),
@@ -36,7 +36,7 @@ code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:13px}
 """
 
 
-KNOWN = {**PERSONAS, GENERIC.key: GENERIC}
+KNOWN = {**PERSONAS, **{p.key: p for p in [GENERIC, *GENERIC_TEAM]}}
 
 
 def _rel(path: str | None, base: Path) -> str | None:
@@ -84,7 +84,7 @@ def write_report(out_dir: Path, url: str, task: str, model: str, runs: list[Pers
         parts.append(
             f"<div class='card'><h3>{escape(r.persona_name)}</h3><div class='tag'>{escape(r.tagline)}</div>"
             f"<div style='margin-top:8px'>{_pill(label, fg, bg)}</div>"
-            f"<div class='stat'>{len(r.steps)} of {max_steps} actions &middot; {len(r.issues)} issues reported</div>"
+            f"<div class='stat'>{len(r.steps)} of {max_steps} actions &middot; {len(r.issues)} issues reported{f' (+{len(r.repeats)} repeats)' if r.repeats else ''}</div>"
             f"<div class='stat'>Frustration</div>{_sparkline([s.frustration for s in r.steps])}"
             f"<div class='stat'>{r.seconds / 60:.1f} min" + ("" if local else f" &middot; ${r.cost_usd:.2f}") + "</div></div>")
     parts.append("</div>")

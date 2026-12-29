@@ -20,7 +20,7 @@ from compare import score, tables  # noqa: E402
 from personatest.__main__ import serve_demo  # noqa: E402
 from personatest.agent import EXIT_QUESTION, STUCK_QUESTION, PersonaAgent, PersonaRun, plain, system_prompt  # noqa: E402
 from personatest.backends import Result, ToolCall, Usage  # noqa: E402
-from personatest.personas import GENERIC, PERSONAS, get_personas  # noqa: E402
+from personatest.personas import GENERIC, GENERIC_TEAM, PERSONAS, get_personas  # noqa: E402
 
 BASE = serve_demo(8794).rsplit("/", 1)[0]
 
@@ -70,11 +70,26 @@ def test_generic_is_a_baseline_not_a_persona():
         assert "on its own" in str(e)
 
 
+def test_equal_budget_team_matches_the_personas():
+    team = get_personas("generic5")
+    assert team == GENERIC_TEAM and len({p.key for p in team}) == len(PERSONAS)
+    for g, p in zip(team, PERSONAS.values()):
+        assert (g.max_steps, g.details) == (p.max_steps, p.details)
+        assert (g.role_play, g.screen_reader, g.is_mobile, g.network, g.viewport) == (False, False, False, None, GENERIC.viewport)
+        assert p.description not in system_prompt(g) and p.name.split(",")[0] not in system_prompt(g)
+    try:
+        get_personas("senior,generic5")
+        raise AssertionError("mixing the baseline with personas should be refused")
+    except SystemExit as e:
+        assert "--personas generic5" in str(e)
+
+
 def test_generic_agent_is_never_told_to_role_play():
     wait = ("wait", {"seconds": 1, "thought": "", "frustration": 0})
     issue = ("report_issue", {"title": "Stuck", "what_happened": "x", "severity": "major", "category": "clarity", "element_id": 0})
     # 4 equal actions trigger the "stuck" question; giving up triggers the exit question.
-    script = [wait] * 4 + [issue, ("finish", {"outcome": "gave_up", "summary": "s"}), issue]
+    other = ("report_issue", {**issue[1], "title": "Nothing told me what to do next"})
+    script = [wait] * 4 + [issue, ("finish", {"outcome": "gave_up", "summary": "s"}), other]
     backend = ScriptedBackend(script)
     run = PersonaAgent(lambda: backend, log=lambda *_: None).run(GENERIC, f"{BASE}/cart.html", "Look", Path(tempfile.mkdtemp()))
     assert run.error is None, run.error

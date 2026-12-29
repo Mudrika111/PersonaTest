@@ -16,6 +16,7 @@ These answers are recorded as issues with `source` "stuck" or "exit".
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -136,6 +137,30 @@ class Issue:
 
 STUCK_REPEATS = 4
 
+REPEAT_OVERLAP = 0.5  # share of a new report's words that an earlier report already used
+
+_FILLER = set("a an and any are as at be been but by can cannot could did do does for from had has have i if in is it "
+              "its just me my no not of on or so that the there this to was were what when which with would you".split())
+
+
+def _words(title: str, text: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", f"{title} {text}".lower()) if len(w) > 1 and w not in _FILLER}
+
+
+def earlier_report(issues: list["Issue"], title: str, what_happened: str) -> "Issue | None":
+    """The report this one repeats, if any. Compares with one earlier report at a time and measures how much
+    of the NEW text was already said, so a report that adds a second problem still counts as new."""
+    new = _words(title, what_happened)
+    if not new:
+        return None
+    share, best = max(((len(new & _words(i.title, i.what_happened)) / len(new), i) for i in issues),
+                      key=lambda x: x[0], default=(0, None))
+    return best if share >= REPEAT_OVERLAP else None
+
+
+ALREADY_REPORTED = ("You already reported this problem ('{title}'), so it was not recorded again. "
+                    "Do something different now, or finish if you cannot get any further.")
+
 STUCK_QUESTION = ("Pause. You have now done the same thing {n} times and it is not getting you closer to your goal. "
                   "As this person, what is going wrong? Use report_issue to describe it: what you were trying to do, "
                   "what you expected to happen, and what actually happened. Do not take another action yet.")
@@ -168,6 +193,8 @@ class PersonaRun:
     summary: str = ""
     steps: list[Step] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
+    # Reports that only repeated an earlier one: kept for checking, not counted as issues.
+    repeats: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
     cost_usd: float = 0.0
     seconds: float = 0.0
@@ -227,8 +254,9 @@ class PersonaAgent:
                     for call in calls:
                         a = call.input
                         if call.name == "report_issue":
-                            self._record_issue(run, br, shots, persona, a, actions, "during")
-                            results.append(Result(call, "Noted. Continue."))
+                            old = self._record_issue(run, br, shots, persona, a, actions, "during")
+                            results.append(Result(call, ALREADY_REPORTED.format(title=old.title), is_error=True) if old
+                                           else Result(call, "Noted. Continue."))
                         elif call.name == "finish":
                             if a.get("outcome") == "completed" and done_url and done_url not in br.page.url:
                                 results.append(Result(call, "You are not done yet: this page does not confirm that the task "
@@ -292,16 +320,24 @@ class PersonaAgent:
         return run
 
     def _record_issue(self, run: PersonaRun, br: BrowserSession, shots: Path, persona: Persona,
-                      a: dict, step: int, source: str) -> None:
+                      a: dict, step: int, source: str) -> Issue | None:
+        """Records a new issue. If it repeats an earlier one, returns that one instead."""
+        title, text = str(a.get("title", "")), str(a.get("what_happened", ""))
+        old = earlier_report(run.issues, title, text)
+        if old:
+            run.repeats.append({"of": old.id, "title": title, "what_happened": text, "step": step, "source": source})
+            self.log(f"  [{persona.key}] repeat of {old.id}: {title}")
+            return old
         idx = len(run.issues) + 1
         shot = br.save_screenshot(shots / f"issue_{idx:02d}.jpg", a.get("element_id") or None)
-        issue = Issue(f"{persona.key}#{idx}", str(a.get("title", "")), str(a.get("what_happened", "")),
+        issue = Issue(f"{persona.key}#{idx}", title, text,
                       a.get("severity") if a.get("severity") in SEVERITIES else "minor",
                       a.get("category") if a.get("category") in CATEGORIES else "clarity",
                       step, shot, source)
         run.issues.append(issue)
         tag = "" if source == "during" else f" [asked: {source}]"
         self.log(f"  [{persona.key}] ISSUE ({issue.severity}){tag}: {issue.title}")
+        return None
 
     def _interview(self, backend, run: PersonaRun, br: BrowserSession, shots: Path, persona: Persona,
                    step: int, question: str, source: str, rounds: int = 2) -> int:
@@ -317,9 +353,12 @@ class PersonaAgent:
             results, declined = [], False
             for call in calls:
                 if call.name == "report_issue":
-                    self._record_issue(run, br, shots, persona, call.input, step, source)
-                    results.append(Result(call, "Noted. Thank you."))
-                    added += 1
+                    if self._record_issue(run, br, shots, persona, call.input, step, source):
+                        results.append(Result(call, "You already reported that problem."))
+                        declined = True  # nothing new to add
+                    else:
+                        results.append(Result(call, "Noted. Thank you."))
+                        added += 1
                 elif call.name == "finish":
                     results.append(Result(call, "Understood."))
                     declined = True

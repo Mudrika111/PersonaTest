@@ -80,7 +80,7 @@ def main() -> None:
     src.add_argument("--demo", action="store_true", help="Serve and test the bundled demo shop")
     ap.add_argument("--task", help="What each persona should try to do")
     ap.add_argument("--personas", default="all", help="Comma-separated keys: senior,screen_reader,impatient_mobile,low_english,power_user. "
-                    "Or 'generic' on its own: the no-persona baseline agent")
+                    "Or a no-persona baseline on its own: 'generic' (one agent) or 'generic5' (five sessions, same step limits as the personas)")
     ap.add_argument("--provider", choices=["claude", "ollama"], default="claude",
                     help="claude = Claude API (needs a key); ollama = free local open-source model")
     ap.add_argument("--model", help="Defaults to claude-opus-5-5, or qwen2.5vl:3b with --provider ollama")

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from personatest import llm  # noqa: E402
 from personatest.__main__ import serve_demo  # noqa: E402
-from personatest.agent import PersonaAgent  # noqa: E402
+from personatest.agent import Issue, PersonaAgent, earlier_report  # noqa: E402
 from personatest.backends import OllamaBackend  # noqa: E402
 from personatest.personas import Persona  # noqa: E402
 
@@ -137,6 +137,38 @@ def test_endless_reporting_is_stopped():
     run = PersonaAgent(lambda: OllamaBackend("m"), log=lambda *_: None).run(persona, SITE, "Buy", Path(tempfile.mkdtemp()))
     assert run.outcome == "ran_out_of_patience" and len(REQUESTS) == 7, (run.outcome, run.error, len(REQUESTS))
     server.shutdown()
+
+
+def test_repeats_are_recognised_but_new_problems_are_not():
+    def issue(n, title, text):
+        return Issue(f"t#{n}", title, text, "major", "clarity", 1, None)
+
+    first = issue(1, "The date picker is confusing", "The calendar opened on the wrong month and I could not go back to March.")
+    assert earlier_report([], first.title, first.what_happened) is None
+    assert earlier_report([first], "Date picker still confusing", "The calendar opened on the wrong month again and I cannot go back to March.") is first
+    # Same page, different problem.
+    assert earlier_report([first], "Prices are hidden", "I only saw the delivery cost after entering my card number.") is None
+    # Mentions the old problem but adds a second one: still new.
+    assert earlier_report([first], "Date picker and guest count", "The calendar opened on the wrong month. Also the plus button "
+                          "for adding guests is greyed out, with no message explaining the maximum number allowed per room.") is None
+
+
+def test_a_repeat_is_not_recorded_and_forces_an_action():
+    report = {"thought": "x", "frustration": 4, "action": "report_issue", "issue_title": "Silent spinner",
+              "issue_details": "A spinning circle with no words.", "severity": "minor", "category": "feedback", "element_id": 0}
+    wait = {"thought": "Hm.", "frustration": 4, "action": "wait", "seconds": 1}
+    server = start_fake([report, report, wait, {"thought": "Enough.", "frustration": 7, "action": "finish", "outcome": "gave_up", "summary": "s"}, report])
+    persona = Persona(key="t", name="T", tagline="t", description="A tester.", max_steps=10)
+    run = PersonaAgent(lambda: OllamaBackend("fake"), log=lambda *_: None).run(persona, SITE, "Look", Path(tempfile.mkdtemp()))
+    server.shutdown()
+    assert run.error is None, run.error
+    assert [i.id for i in run.issues] == ["t#1"]
+    assert [(r["of"], r["source"]) for r in run.repeats] == [("t#1", "during"), ("t#1", "exit")], run.repeats
+    actions = [r["format"]["properties"]["action"]["enum"] for r in REQUESTS]
+    assert "report_issue" in actions[1] and "report_issue" not in actions[2] and "finish" in actions[2]
+    assert "report_issue" in actions[3], "reporting is allowed again after one action"
+    asked = REQUESTS[2]["messages"][1]["content"]
+    assert "ALREADY REPORTED (do not report these again):\n- Silent spinner" in asked and "not recorded again" in asked
 
 
 def test_stuck_and_exit_interviews():
