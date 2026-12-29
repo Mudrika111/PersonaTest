@@ -1,4 +1,4 @@
-"""Scores a PersonaTest run on the demo shop against the planted bugs.
+"""Scores a PersonaTest run on a demo site against that site's planted bugs.
 
     python evals/score_run.py runs/20261221-153000
 
@@ -28,15 +28,30 @@ from pathlib import Path
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, create_model
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from personatest.__main__ import SITES  # noqa: E402
 from personatest.env import load_env  # noqa: E402
 from personatest.llm import DEFAULT_MODELS, structured  # noqa: E402
 
 load_env()
-BUGS = json.loads((ROOT / "demo_site" / "planted_bugs.json").read_text(encoding="utf-8"))
+BUGS_BY_SITE = {site: json.loads((s["dir"] / "planted_bugs.json").read_text(encoding="utf-8")) for site, s in SITES.items()}
+
+
+def run_files(run_dir: Path) -> list[Path]:
+    """The run.json of one run, or of each task in a multi-task run."""
+    one = run_dir / "run.json"
+    files = [one] if one.exists() else sorted(run_dir.glob("*/run.json"))
+    if not files:
+        raise SystemExit(f"No run.json in {run_dir} or its sub-folders.")
+    return files
+
+
+def site_of(run_dir: Path) -> str:
+    """Runs saved before the second demo site existed name no site: they are all shop runs."""
+    return json.loads(run_files(run_dir)[0].read_text(encoding="utf-8")).get("site") or "shop"
 
 
 class BugMatch(BaseModel):
@@ -49,13 +64,9 @@ class Judgement(BaseModel):
     matches: list[BugMatch]
 
 
-BUG_IDS = tuple(b["id"] for b in BUGS)
-
-
-class OneItem(BaseModel):
-    quote: str  # words copied from the item that show the match; checked in code
-    reasoning: str
-    bug: Literal[("none",) + BUG_IDS]  # type: ignore[valid-type]
+def one_item_model(bug_ids: tuple[str, ...]) -> type[BaseModel]:
+    """quote: words copied from the item that show the match; checked in code."""
+    return create_model("OneItem", quote=(str, ...), reasoning=(str, ...), bug=(Literal[("none",) + bug_ids], ...))
 
 
 ONE_ITEM_PROMPT = """You are grading an automated usability-testing tool. A demo website has these deliberately
@@ -96,12 +107,7 @@ def load_run(run_dir: Path) -> tuple[list[dict], list[dict], dict[str, dict]]:
     """Reads one run, or a multi-task run (one sub-folder per task, from --scenario all).
     Returns persona runs, issues and findings; in a multi-task run, ids get the task as a prefix
     ("checkout/senior#2", "bag/F1") so they stay unique."""
-    if (run_dir / "run.json").exists():
-        parts = [("", run_dir / "run.json")]
-    else:
-        parts = [(d.name + "/", d / "run.json") for d in sorted(run_dir.iterdir()) if (d / "run.json").exists()]
-        if not parts:
-            raise SystemExit(f"No run.json in {run_dir} or its sub-folders.")
+    parts = [("" if f.parent == run_dir else f.parent.name + "/", f) for f in run_files(run_dir)]
     runs, issues, findings = [], [], {}
     for prefix, f in parts:
         data = json.loads(f.read_text(encoding="utf-8"))
@@ -125,6 +131,8 @@ def main() -> None:
     args = ap.parse_args()
     run_dir = Path(args.run_dir)
     runs, issues, findings = load_run(run_dir)
+    BUGS = BUGS_BY_SITE[site_of(run_dir)]
+    BUG_IDS = tuple(b["id"] for b in BUGS)
 
     personas = list(dict.fromkeys(r["persona_key"] for r in runs))
     if not issues and not findings:
@@ -149,7 +157,7 @@ def main() -> None:
         per_bug: dict[str, list[str]] = {b: [] for b in BUG_IDS}
         why: dict[str, list[str]] = {b: [] for b in BUG_IDS}
         for item_id, text in texts.items():
-            one = structured(args.provider, model, ONE_ITEM_PROMPT.format(bugs=bugs_txt, item=text), OneItem, client)
+            one = structured(args.provider, model, ONE_ITEM_PROMPT.format(bugs=bugs_txt, item=text), one_item_model(BUG_IDS), client)
             quote_ok = len(one.quote.strip()) >= 4 and one.quote.strip().lower() in text.lower()
             if one.bug != "none" and not quote_ok:
                 rejected_quotes.append(item_id)

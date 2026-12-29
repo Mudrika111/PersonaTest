@@ -2,6 +2,7 @@
 
   python -m personatest --demo                       # test the bundled demo shop with all personas
   python -m personatest --demo --scenario all        # three tasks that start on different pages
+  python -m personatest --demo --site clinic         # the second demo site: booking a doctor
   python -m personatest --url https://... --task "Find the admission fees"
   python -m personatest --demo --preview             # no API calls: save what each persona perceives
 """
@@ -44,14 +45,34 @@ DEMO_SCENARIOS = {
                          "Fill in your details and place the order. Pay with cash on delivery."},
 }
 
+# The second demo site: booking a doctor. Built after the personas and the agent loop were finished, to check
+# that they were not tuned to the shop. Its three tasks mirror the shop's.
+CLINIC_SETUP = """if (!sessionStorage.getItem("booking")) {
+  sessionStorage.setItem("booking", JSON.stringify({doctor: "Dr Meera Nair", day: "Fri 15 Jan", time: "11:00 am"}));
+}"""
+PATIENT = "your cousin Asha Verma, born on 14 March 1990"
+CLINIC_SCENARIOS = {
+    "book": {"start": "index.html", "setup": None, "done": "booked.html",
+             "task": f"Book a doctor for {PATIENT}, who has had ear pain for a week. Choose a suitable doctor and "
+                     "any morning time on Friday 15 January. The visit will be paid for at the clinic."},
+    "time": {"start": "doctor.html?id=ent", "setup": None, "done": "details.html",
+             "task": "You have chosen Dr Meera Nair. Choose any morning time on Friday 15 January and continue to the "
+                     "page where you enter the patient's details."},
+    "details": {"start": "details.html", "setup": CLINIC_SETUP, "done": "booked.html",
+                "task": f"You are booking a doctor for {PATIENT}, and have already chosen the doctor and the time. "
+                        "Fill in the patient's details and confirm the appointment. The visit will be paid for at the clinic."},
+}
+SITES = {"shop": {"dir": DEMO_DIR, "scenarios": DEMO_SCENARIOS},
+         "clinic": {"dir": ROOT / "demo_clinic", "scenarios": CLINIC_SCENARIOS}}
+
 
 class _QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
 
-def serve_demo(port: int) -> str:
-    handler = functools.partial(_QuietHandler, directory=str(DEMO_DIR))
+def serve_demo(port: int, site: str = "shop") -> str:
+    handler = functools.partial(_QuietHandler, directory=str(SITES[site]["dir"]))
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{port}/index.html"
@@ -77,7 +98,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(prog="personatest", description="AI personas test your website's usability.")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--url", help="Website to test")
-    src.add_argument("--demo", action="store_true", help="Serve and test the bundled demo shop")
+    src.add_argument("--demo", action="store_true", help="Serve and test a bundled demo site")
+    ap.add_argument("--site", choices=list(SITES), default="shop", help="Demo only: the shop, or the clinic booking site")
     ap.add_argument("--task", help="What each persona should try to do")
     ap.add_argument("--personas", default="all", help="Comma-separated keys: senior,screen_reader,impatient_mobile,low_english,power_user. "
                     "Or a no-persona baseline on its own: 'generic' (one agent) or 'generic5' (five sessions, same step limits as the personas)")
@@ -92,15 +114,18 @@ def main() -> None:
     ap.add_argument("--preview", action="store_true", help="Don't call the model; save what each persona perceives")
     ap.add_argument("--no-open", action="store_true", help="Don't open the report when finished")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--scenario", default="shop", choices=list(DEMO_SCENARIOS) + ["all"],
-                    help="Demo only: which task to test. 'all' runs every task, each in its own sub-folder")
+    ap.add_argument("--scenario", help="Demo only: which task to test (shop site: shop, bag, checkout; clinic site: book, time, "
+                    "details). Defaults to the full journey. 'all' runs every task, each in its own sub-folder")
     args = ap.parse_args()
 
-    base = serve_demo(args.port).rsplit("/", 1)[0] if args.demo else None
     if args.demo:
-        names = list(DEMO_SCENARIOS) if args.scenario == "all" else [args.scenario]
-        jobs = [(n, f"{base}/{DEMO_SCENARIOS[n]['start']}", args.task or DEMO_SCENARIOS[n]["task"],
-                 DEMO_SCENARIOS[n]["setup"], None if args.task else DEMO_SCENARIOS[n]["done"]) for n in names]
+        tasks = SITES[args.site]["scenarios"]
+        names = list(tasks) if args.scenario == "all" else [args.scenario or next(iter(tasks))]
+        if names[0] not in tasks:
+            ap.error(f"--scenario for the {args.site} site must be one of: {', '.join(tasks)}, all")
+        base = serve_demo(args.port, args.site).rsplit("/", 1)[0]
+        jobs = [(n, f"{base}/{tasks[n]['start']}", args.task or tasks[n]["task"],
+                 tasks[n]["setup"], None if args.task else tasks[n]["done"]) for n in names]
     else:
         jobs = [(None, args.url, args.task, None, None)]
     if not jobs[0][2] and not args.preview:
@@ -173,7 +198,7 @@ def run_job(args, agent, personas, model, client, name, url, task, setup, out_di
             print(f"Retry later without re-running the personas: python -m personatest.summarize {out_dir}")
 
     (out_dir / "run.json").write_text(json.dumps({
-        "url": url, "task": task, "scenario": name, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None,
+        "url": url, "task": task, "site": args.site if args.demo else None, "scenario": name, "provider": args.provider, "model": model, "effort": args.effort if args.provider == "claude" else None,
         "think": args.think if args.provider == "ollama" else None, "started": started.isoformat(),
         "runs": [r.to_dict() for r in runs],
         "findings": findings.model_dump() if findings else None,

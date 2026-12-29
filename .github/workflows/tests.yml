@@ -22,3 +22,4 @@ jobs:
           python tests/test_agent_loop.py
           python tests/test_ollama_backend.py
           python tests/test_baselines.py
+          python tests/test_clinic_site.py
