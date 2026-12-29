@@ -189,7 +189,7 @@ python -m personatest --demo --preview
 | `--url URL` | Website to test | |
 | `--demo` | Serve and test the bundled demo shop | |
 | `--task TEXT` | What each persona should try to do | |
-| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user`. Or `generic` on its own: the no-persona [baseline](#baselines) | `all` |
+| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user`. Or a no-persona [baseline](#baselines) on its own: `generic` (one agent) or `generic5` (five, same budget as the personas) | `all` |
 | `--provider` | `claude` or `ollama` | `claude` |
 | `--model` | Model name | `claude-opus-5-5` / `qwen2.5vl:3b` |
 | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` (Claude only) | `medium` |
@@ -236,16 +236,17 @@ To validate the judge itself, label one run's matches by hand and compare them w
 
 ### Baselines
 
-A detection rate means little on its own, so two simpler tools are scored on the same ten bugs:
+A detection rate means little on its own, so simpler tools are scored on the same ten bugs:
 
 | Baseline | Question it answers | How it runs |
 |---|---|---|
 | **axe-core** | Would a free rule-based checker have been enough? | No AI. A script walks it through every page and state of the shop (loading, popup open, item added, failed checkout) on a desktop and a phone screen. |
 | **Single generic agent** | Do the personas add anything over one ordinary agent? | Same model, browser, tools, loop and interviews, but told only to test the site, with no person to play. It gets 35 actions, the most any persona has, and a phone number written with `+91` and spaces, so bug B4 is within its reach. |
+| **Five generic agents** (`generic5`) | Is the personas' lead just extra attempts? | Five separate generic sessions, each with the step limit and checkout details of the persona it stands in for (125 actions in total, like the personas), and the same merge step. Only the character, device, network and screen reader are left out. |
 
 ```powershell
 python evals/axe_baseline.py                                      # free, about 15 seconds
-python -m personatest --demo --provider ollama --personas generic # or --provider claude
+python -m personatest --demo --provider ollama --personas generic5 # or generic; or --provider claude
 python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run>
 ```
 
@@ -253,52 +254,65 @@ python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run
 
 axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseline.py](evals/axe_baseline.py). It gets full credit for two partial matches: for B2 it sees the low contrast but not the competing promo button, and for B3 it sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes.
 
-**Not a like-for-like budget:** five personas have up to 125 actions in total and the generic agent has 35. If the personas win, part of that may come from extra attempts rather than from the personas themselves.
+**Budgets:** five personas have up to 125 actions per task and the single generic agent has 35, so part of a lead over it may come from extra attempts. `--personas generic5` removes that difference.
 
 ### Results
 
-#### Main comparison: same model, same code, three rounds each
+#### Main comparison: equal budgets, same model, same code, three rounds each
 
-Both agent systems ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on all three demo tasks (full purchase, open the bag, check out).
+Both teams ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on all three demo tasks (full purchase, open the bag, check out). The five generic agents had the same step limits and checkout details as the personas, but no character, device, slow network or screen reader. Two sessions ran at a time, so clock time is shorter than the 14-16 minutes of added-up session time that `compare.py` prints.
 
-| System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions per round | Time per round |
+| System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions, all rounds | Clock time per round |
 |---|---|---|---|---|---|
-| **Five personas** | **3, 4, 3** of 10 | **5, 5, 5** of 10 | 27/45 (60%) | 165-177 | 13-16 min |
-| Single generic agent | 1, 1, 1 of 10 | 1, 1, 1 of 10 | 4/9 (44%) | 41-72 | 4-6 min |
+| **Five personas** | **2, 4, 4** of 10 | **6, 5, 5** of 10 | 29/45 (64%) | 437 | 8 min |
+| Five generic agents | 1, 1, 1 of 10 | 3, 3, 3 of 10 | 30/45 (67%) | 549 | 9-10 min |
 | axe-core 4.14.1 (deterministic, one run) | 3 of 10 | n/a | n/a | n/a | 14 s |
 
-| Planted bug | Five personas | Generic agent | axe-core |
+| Planted bug | Five personas | Five generic agents | axe-core |
 |---|---|---|---|
-| B1 Icon-only cart button | R in 1 round‡, m in 2 | | R |
-| B2 Pale "Add to bag" beside a loud promo button | | | R† |
+| B1 Icon-only cart button | R in 2 rounds‡, m in 1 | | R |
+| B2 Pale "Add to bag" beside a loud promo button | m in 1 | | R† |
 | B3 Placeholders instead of labels | | | R† |
-| B4 Strict phone format with no hint | | | |
+| B4 Strict phone format with no hint | | m in 3 | |
 | B5 Slow, silent spinner | | | |
-| B6 Jargon in buttons and headings | m in 3 | | |
+| B6 Jargon in buttons and headings | m in 3 | m in 3 | |
 | B7 Hard-to-close popup | | | |
 | B8 Vague error at the top of the page | R in 3 | R in 3 | |
 | B9 Sizes are not real controls | R in 3 | | |
-| B10 No feedback after "Add to bag" | R in 3 | | |
+| B10 No feedback after "Add to bag" | R in 2, m in 1 | | |
 
 R = reported by an agent or tool; m = recovered only by the merge step from the step logs. ‡ Borderline: the screen-reader user reported finding no cart button or link at all, which fits a button with no name.
 
-B7 counts only if an item says the popup is hard to close. Both systems complained in every round that the popup appeared or got in the way, but none of those items mentioned trouble closing it, so they get no credit.
+B7 counts only if an item says the popup is hard to close and the step log agrees. In round 1 a merged finding said personas had to "hunt for a close button", but the log shows each of them closing it on the first try, so it gets no credit.
 
 What this shows, and what it does not:
 
-- **Personas found more than one ordinary agent.** B1, B6, B9 and B10 were never found by the generic agent. B9 came from the screen-reader persona, who perceives the page differently.
-- **Part of the gap may be extra attempts.** The five personas took about 2.8 times as many actions in total, and this experiment does not separate that effect.
-- **axe-core and the personas complement each other.** Together they cover 7 of the 10 bugs; axe-core alone catches B2 and B3.
-- **B4, B5 and B7 were missed by everything in this comparison.** Agents blocked by the phone format reported the vague error (B8), but never worked out that the phone number was the cause.
-- **Agents repeat themselves.** The personas filed 387 reports over three rounds, nearly all of them the same few problems. Removing repeats within a session is the clearest next improvement.
+- **The personas' lead is not just extra attempts.** With equal limits they found 5-6 bugs per round against 3, using fewer actions. B1, B9 and B10 were found in every round by the personas and never by the generic agents.
+- **Much of that lead comes from perceiving the page differently.** B9 and the direct reports of B1 came only from the screen-reader persona.
+- **Generic agents found something the personas missed.** They worked out in all three rounds that the phone format was being rejected (B4); the personas reported the vague error (B8) but not its cause.
+- **Personas are not better at finishing tasks.** Completion was about the same (29 and 30 of 45).
+- **The tools complement each other.** All three together cover 8 of the 10 bugs; B5 and B7 were missed by everything.
+
+#### Effect of blocking repeated reports
+
+An earlier three-round run used the same model and personas without this feature, and a single generic agent (35 actions per task) as the baseline.
+
+| Three rounds, five personas | Before | After |
+|---|---|---|
+| Reports filed | 387 | 48 (plus 40 repeats caught) |
+| Bugs reported, per round | 3, 4, 3 | 2, 4, 4 |
+| Bugs found after review, per round | 5, 5, 5 | 6, 5, 5 |
+| Tasks completed | 27/45 | 29/45 |
+
+Reports became far easier to read, but the number of bugs found barely changed. In the earlier run the single generic agent found 1 bug per round and completed 4 of 9 tasks.
 
 **How the model was chosen:** `qwen3.6:27b`, `gemma4:26b` and `qwen3.5:9b` were each tried with thinking on and off, using one persona (Neha) on the three tasks. The rule, fixed before the results were seen, was most tasks completed, then fastest; bugs found played no part. Four settings completed all three tasks and `gemma4:26b` without thinking was the fastest. That is one session per task, so it is a quick filter, not a ranking of models.
 
-**Who checked the matches:** for this comparison an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`.
+**Who checked the matches:** for these comparisons an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`.
 
 #### Earlier single runs
 
-These used older versions of the code and only the full-purchase task, so do not compare them with the table above.
+These used older versions of the code and only the full-purchase task, so do not compare them with the tables above.
 
 The detection rates for the persona runs below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
 
@@ -394,7 +408,7 @@ docs/images/      README screenshots
 - **Screen-reader output is approximate.** The screen-reader persona relies on the browser's accessibility tree and does not reproduce exactly what NVDA or VoiceOver would announce.
 - **Results are non-deterministic.** Outcomes vary between runs; repeat important checks.
 - **Measured on one site.** The detection rates come from a single small demo shop with ten planted bugs, so they do not predict performance on real sites.
-- **Repeated reports.** A stuck persona can report the same problem dozens of times; the merged findings list is the readable version.
+- **Repeat detection is approximate.** It compares words, so a reworded or translated repeat can still slip through. Blocked repeats are kept in `run.json` under `repeats`.
 
 ## Responsible use
 
@@ -402,8 +416,7 @@ Only test sites that you own or have permission to test. On third-party sites, r
 
 ## Roadmap
 
-- [ ] Merge repeated reports of the same problem within a session
-- [ ] Compare personas and the generic agent on an equal action budget
+- [ ] Test on a second demo site with new planted bugs
 - [ ] Run on every pull request via a GitHub Action and compare reports across versions
 - [ ] Add automated WCAG checks (axe-core) alongside persona findings
 - [ ] GIF replay of each session

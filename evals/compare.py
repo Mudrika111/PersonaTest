@@ -27,6 +27,8 @@ def system_name(runs: list[dict]) -> str:
         return "axe-core"
     if keys == ["generic"]:
         return "Single generic agent"
+    if all(k.startswith("generic") for k in keys):
+        return f"{len(keys)} generic agents"
     return f"{len(keys)} personas" if len(keys) > 1 else f"1 persona ({keys[0]})"
 
 
