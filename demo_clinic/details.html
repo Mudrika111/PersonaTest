@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patient details | Sehat Clinic</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js"></script>
+</head>
+<body onload="initDetails()">
+<header class="top"><a class="logo" href="index.html">Sehat <b>Clinic</b></a></header>
+<main>
+  <h1>Patient details</h1>
+  <p id="visit"></p>
+  <form class="form" onsubmit="toReview(event)" oninput="refresh()" novalidate autocomplete="off">
+    <label for="pname">Patient&#39;s full name</label>
+    <input id="pname">
+    <label for="dob">Date of birth</label>
+    <input id="dob" aria-describedby="err">
+    <div id="err" role="alert"></div>
+    <label for="phone">Mobile number</label>
+    <input id="phone" type="tel">
+    <label class="addon"><input id="plus" type="checkbox" checked> Sehat Plus yearly membership, &#8377;499</label>
+    <div class="consent" onclick="toggleConsent()"><span id="box"></span> I agree to the clinic&#39;s terms</div>
+    <button id="go" class="primary off" type="submit">Continue</button>
+  </form>
+</main>
+</body>
+</html>

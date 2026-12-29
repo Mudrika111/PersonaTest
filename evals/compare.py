@@ -1,4 +1,4 @@
-"""Puts several demo runs side by side on the same ten planted bugs.
+"""Puts several runs of one demo site side by side on its ten planted bugs.
 
     python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run>
 
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from score_run import BUGS, load_run  # noqa: E402
+from score_run import BUGS_BY_SITE, load_run, run_files, site_of  # noqa: E402
 
 
 def system_name(runs: list[dict]) -> str:
@@ -46,15 +46,14 @@ def score(run_dir: Path) -> dict:
     if unknown:
         raise SystemExit(f"{run_dir}: matches name items that are not in this run: {', '.join(unknown)}")
 
-    cells = {}
-    for b in BUGS:
+    cells, site = {}, site_of(run_dir)
+    for b in BUGS_BY_SITE[site]:
         ids = matches.get(b["id"], [])
         cells[b["id"]] = "R" if any("#" in x for x in ids) else "m" if ids else ""
-    first = next(run_dir.glob("run.json"), None) or sorted(run_dir.glob("*/run.json"))[0]
-    meta = json.loads(first.read_text(encoding="utf-8"))
+    meta = json.loads(run_files(run_dir)[0].read_text(encoding="utf-8"))
     is_axe = meta["provider"] == "axe"
     return {
-        "name": system_name(runs), "model": "none" if is_axe else meta["model"], "source": source, "cells": cells,
+        "name": system_name(runs), "site": site, "model": "none" if is_axe else meta["model"], "source": source, "cells": cells,
         "reported": sum(c == "R" for c in cells.values()), "found": sum(c != "" for c in cells.values()),
         "items": len(issues), "actions": "n/a" if is_axe else sum(len(r["steps"]) for r in runs),
         "completed": "n/a" if is_axe else f"{sum(r['outcome'] == 'completed' for r in runs)}/{len(runs)}",
@@ -63,6 +62,9 @@ def score(run_dir: Path) -> dict:
 
 
 def tables(scores: list[dict]) -> str:
+    if len({s["site"] for s in scores}) > 1:
+        raise SystemExit("These runs are from different demo sites, which have different planted bugs. Compare one site at a time.")
+    BUGS = BUGS_BY_SITE[scores[0]["site"]]
     out = ["| System | Model | Bugs reported | Found after merge | Issues raised | Task completion | Actions | Time | Cost | Scored from | Run |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
     for s in scores:

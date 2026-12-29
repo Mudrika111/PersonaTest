@@ -1,13 +1,14 @@
-"""Baseline 1: what does a free rule-based checker find on the demo shop?
+"""Baseline 1: what does a free rule-based checker find on a demo site?
 
-    python evals/axe_baseline.py
+    python evals/axe_baseline.py                 # the shop
+    python evals/axe_baseline.py --site clinic   # the clinic booking site
 
-Runs axe-core (vendored in evals/vendor/axe-core) on the demo shop and saves the
+Runs axe-core (vendored in evals/vendor/axe-core) on a demo site and saves the
 result in the same format as a persona run, so the same scripts can score it.
 It uses no AI model and costs nothing.
 
 axe-core only checks the page it is given. To be generous to the baseline, a
-script walks the shop for it, so it sees every page AND the states a user would
+script walks the site for it, so it sees every page AND the states a user would
 reach: while loading, popup open, item added, failed checkout. Both a desktop
 and a phone screen are checked, with all default rules plus `target-size`.
 
@@ -28,7 +29,7 @@ from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from personatest.__main__ import BAG_SETUP, serve_demo  # noqa: E402
+from personatest.__main__ import BAG_SETUP, CLINIC_SETUP, SITES, serve_demo  # noqa: E402
 from personatest.agent import Issue, PersonaRun  # noqa: E402
 
 AXE_JS = Path(__file__).resolve().parent / "vendor" / "axe-core" / "axe.min.js"
@@ -38,10 +39,17 @@ SEVERITY = {"critical": "blocker", "serious": "major", "moderate": "minor", "min
 # Which planted bug each violation describes. axe-core is deterministic, so this is a fixed answer key, not a judge.
 # Two matches are partial and still get full credit: axe sees that "Add to bag" is pale but not that a promo button
 # outshines it (B2), and sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes (B3).
+# On the clinic site, axe sees that the late booking fee is pale but not that it comes late (C10): also partial.
 AXE_TO_BUG = {
-    ("button-name", ".icon-btn"): "B1",
-    ("color-contrast", ".add"): "B2",
-    ("select-name", "select"): "B3",
+    "shop": {
+        ("button-name", ".icon-btn"): "B1",
+        ("color-contrast", ".add"): "B2",
+        ("select-name", "select"): "B3",
+    },
+    "clinic": {
+        ("button-name", ".next"): "C3",
+        ("color-contrast", ".fee"): "C10",
+    },
 }
 
 RUN_JS = """async () => {
@@ -57,7 +65,7 @@ def scan(page: Page) -> dict:
     return page.evaluate(RUN_JS)
 
 
-def walk(browser, base: str, size: tuple[int, int]):
+def walk_shop(browser, base: str, size: tuple[int, int]):
     """Yields (state, page) for every page and state of the shop."""
     viewport = {"width": size[0], "height": size[1]}
     home = browser.new_context(viewport=viewport)
@@ -88,14 +96,44 @@ def walk(browser, base: str, size: tuple[int, int]):
     shop.close()
 
 
-def run_axe(base: str) -> tuple[PersonaRun, list[dict], dict[str, list[str]]]:
+def walk_clinic(browser, base: str, size: tuple[int, int]):
+    ctx = browser.new_context(viewport={"width": size[0], "height": size[1]})
+    ctx.add_init_script(CLINIC_SETUP)
+    page = ctx.new_page()
+    page.goto(f"{base}/index.html")
+    yield "home", page
+    page.goto(f"{base}/doctor.html?id=ent")
+    yield "doctor", page
+    page.click(".next")
+    page.click("text=Fri 15 Jan")
+    yield "doctor, times shown", page
+    page.goto(f"{base}/details.html")
+    yield "details", page
+    if page.is_visible(".chat"):
+        page.click(".chat button")
+    for field, value in (("#pname", "Asha Verma"), ("#dob", "14/03/1990"), ("#phone", "9876543210")):
+        page.fill(field, value)
+    page.click(".consent")
+    page.click("#go")
+    yield "details, after an error", page
+    page.goto(f"{base}/review.html")
+    yield "review", page
+    page.goto(f"{base}/booked.html")
+    yield "booked", page
+    ctx.close()
+
+
+WALKS = {"shop": walk_shop, "clinic": walk_clinic}
+
+
+def run_axe(base: str, site: str = "shop") -> tuple[PersonaRun, list[dict], dict[str, list[str]]]:
     """Returns the run, the raw results per state, and bug id -> issue ids."""
     t0 = time.time()
     raw, seen = [], {}
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for device, size in VIEWPORTS.items():
-            for state, page in walk(browser, base, size):
+            for state, page in WALKS[site](browser, base, size):
                 result = scan(page)
                 raw.append({"device": device, "state": state, **result})
                 for v in result["violations"]:
@@ -110,26 +148,27 @@ def run_axe(base: str) -> tuple[PersonaRun, list[dict], dict[str, list[str]]]:
         run.issues.append(Issue(f"axe#{n}", f"{v['help']}: {v['target']}",
                                 f"Rule {v['rule']} on {v['target']}. {' '.join(v['why'].split())} Seen on: {', '.join(states)}.",
                                 SEVERITY.get(v["impact"], "minor"), "accessibility", 0, None))
-        if key in AXE_TO_BUG:
-            labels.setdefault(AXE_TO_BUG[key], []).append(f"axe#{n}")
+        if key in AXE_TO_BUG[site]:
+            labels.setdefault(AXE_TO_BUG[site][key], []).append(f"axe#{n}")
     run.seconds = time.time() - t0
     return run, raw, labels
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Baseline: run axe-core on the demo shop.")
+    ap = argparse.ArgumentParser(description="Baseline: run axe-core on a demo site.")
+    ap.add_argument("--site", choices=list(SITES), default="shop")
     ap.add_argument("--out", default="runs", help="Folder for results")
     ap.add_argument("--port", type=int, default=8767)
     args = ap.parse_args()
 
-    url = serve_demo(args.port)
+    url = serve_demo(args.port, args.site)
     started = datetime.now()
-    run, raw, labels = run_axe(url.rsplit("/", 1)[0])
+    run, raw, labels = run_axe(url.rsplit("/", 1)[0], args.site)
     out_dir = Path(args.out) / (started.strftime("%Y%m%d-%H%M%S") + "-axe")
     out_dir.mkdir(parents=True)
     (out_dir / "run.json").write_text(json.dumps({
         "url": url, "task": "Check every page and state for accessibility violations (no task, no AI)",
-        "scenario": "axe-core baseline", "provider": "axe", "model": run.persona_name, "effort": None,
+        "site": args.site, "scenario": "axe-core baseline", "provider": "axe", "model": run.persona_name, "effort": None,
         "started": started.isoformat(), "runs": [run.to_dict()], "findings": None,
     }, indent=2), encoding="utf-8")
     (out_dir / "axe_raw.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")

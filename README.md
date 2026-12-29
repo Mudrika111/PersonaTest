@@ -26,7 +26,7 @@ PersonaTest provides an inexpensive first pass that runs in minutes. It is inten
 - **Genuinely different perception.** Differences between personas are enforced by the browser layer, not just the prompt: the screen-reader persona receives no screenshots, and the mobile persona runs on a phone viewport with emulated slow 3G.
 - **Actionable reports.** Every session is replayed step by step, and findings from all personas are merged into a single prioritised list.
 - **Hosted or local models.** Run with the Claude API for the best results, or entirely offline with an open-source vision model through Ollama.
-- **Measurable accuracy.** A bundled demo shop with ten deliberately planted usability bugs, and an LLM-as-judge scoring pipeline, make detection rates quantifiable.
+- **Measurable accuracy.** Two bundled demo sites, each with ten deliberately planted usability bugs, and an LLM-as-judge scoring pipeline, make detection rates quantifiable.
 
 ## Screenshots
 
@@ -187,7 +187,9 @@ python -m personatest --demo --preview
 | Option | Description | Default |
 |---|---|---|
 | `--url URL` | Website to test | |
-| `--demo` | Serve and test the bundled demo shop | |
+| `--demo` | Serve and test a bundled demo site | |
+| `--site` | Demo only: `shop` or `clinic` | `shop` |
+| `--scenario` | Demo only: one task (`shop`, `bag`, `checkout`; for the clinic `book`, `time`, `details`), or `all` | the full journey |
 | `--task TEXT` | What each persona should try to do | |
 | `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user`. Or a no-persona [baseline](#baselines) on its own: `generic` (one agent) or `generic5` (five, same budget as the personas) | `all` |
 | `--provider` | `claude` or `ollama` | `claude` |
@@ -218,6 +220,23 @@ python -m personatest --demo --preview
 | B9 | Size options that are not real form controls |
 | B10 | No feedback after adding an item to the bag |
 
+[demo_clinic/](demo_clinic) is a second, different kind of site: "Sehat Clinic", where a doctor is booked for a relative. Its ten bugs are documented in [demo_clinic/planted_bugs.json](demo_clinic/planted_bugs.json):
+
+| ID | Bug |
+|---|---|
+| C1 | Departments named only in medical words ("Otorhinolaryngology") |
+| C2 | Full times look like free ones, and clicking them silently does nothing |
+| C3 | Later days hidden behind an unlabelled arrow |
+| C4 | Paid membership ticked in advance |
+| C5 | Date of birth must be month first, and nothing says so |
+| C6 | An error empties the whole form |
+| C7 | Grey Continue button that gives no reason |
+| C8 | Terms checkbox that is not a real control |
+| C9 | Chat bar covers the main button on phones |
+| C10 | Booking fee first mentioned on the last page, in tiny pale text |
+
+It was built after the personas, prompts and agent loop were finished, and none of them were changed for it, so it checks that the tool was not tuned to the shop. Its bugs and answer key were fixed before the first run. Eight of the ten can be seen on an ordinary desktop screen, so the generic agents can reach them; C8 needs a screen reader or keyboard and C9 a phone.
+
 To score a completed demo run:
 
 ```powershell
@@ -236,23 +255,23 @@ To validate the judge itself, label one run's matches by hand and compare them w
 
 ### Baselines
 
-A detection rate means little on its own, so simpler tools are scored on the same ten bugs:
+A detection rate means little on its own, so simpler tools are scored on the same bugs:
 
 | Baseline | Question it answers | How it runs |
 |---|---|---|
-| **axe-core** | Would a free rule-based checker have been enough? | No AI. A script walks it through every page and state of the shop (loading, popup open, item added, failed checkout) on a desktop and a phone screen. |
+| **axe-core** | Would a free rule-based checker have been enough? | No AI. A script walks it through every page and state of the site (for the shop: loading, popup open, item added, failed checkout) on a desktop and a phone screen. |
 | **Single generic agent** | Do the personas add anything over one ordinary agent? | Same model, browser, tools, loop and interviews, but told only to test the site, with no person to play. It gets 35 actions, the most any persona has, and a phone number written with `+91` and spaces, so bug B4 is within its reach. |
 | **Five generic agents** (`generic5`) | Is the personas' lead just extra attempts? | Five separate generic sessions, each with the step limit and checkout details of the persona it stands in for (125 actions in total, like the personas), and the same merge step. Only the character, device, network and screen reader are left out. |
 
 ```powershell
-python evals/axe_baseline.py                                      # free, about 15 seconds
+python evals/axe_baseline.py                                      # free, about 15 seconds; --site clinic for the second site
 python -m personatest --demo --provider ollama --personas generic5 # or generic; or --provider claude
 python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run>
 ```
 
 `compare.py` scores each run from its `labels.json`, or from the judge's `eval.json` if there are no labels (marked "judge only"). Compare agent runs only when they use the same model and the same version of the code.
 
-axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseline.py](evals/axe_baseline.py). It gets full credit for two partial matches: for B2 it sees the low contrast but not the competing promo button, and for B3 it sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes.
+axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseline.py](evals/axe_baseline.py). It gets full credit for two partial matches: for B2 it sees the low contrast but not the competing promo button, and for B3 it sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes. On the clinic site, C10 is also partial: it sees that the fee is pale, not that it comes late.
 
 **Budgets:** five personas have up to 125 actions per task and the single generic agent has 35, so part of a lead over it may come from extra attempts. `--personas generic5` removes that difference.
 
@@ -352,6 +371,7 @@ python tests/test_browser_flow.py   # Scripted checkout through the browser laye
 python tests/test_agent_loop.py     # Real agent loop against a mock Claude API; validates every request's structure
 python tests/test_ollama_backend.py # Same loop against a mock Ollama server; validates the JSON protocol and context trimming
 python tests/test_baselines.py      # axe-core on the demo shop, the generic agent's prompts, and the comparison table
+python tests/test_clinic_site.py    # Every planted bug on the clinic site, and that its tasks can still be finished
 ```
 
 ## Project structure
@@ -368,6 +388,7 @@ personatest/
   report.py       HTML report generation
   __main__.py     Command-line interface
 demo_site/        Demo shop with planted bugs and answer key
+demo_clinic/      Demo clinic booking site with planted bugs and answer key
 evals/            Scoring against the planted bugs, baselines, comparison table (axe-core is vendored, MPL-2.0)
 tests/            Tests that require no API key
 docs/images/      README screenshots
