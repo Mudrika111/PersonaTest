@@ -19,6 +19,7 @@ from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import w3c_site
 from .personas import get_personas
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -62,8 +63,26 @@ CLINIC_SCENARIOS = {
                 "task": f"You are booking a doctor for {PATIENT}, and have already chosen the doctor and the time. "
                         "Fill in the patient's details and confirm the appointment. The visit will be paid for at the clinic."},
 }
+# W3C's demo city website. The tasks lead through all four pages and are the same for both versions.
+W3C_SCENARIOS = {
+    "news": {"start": "home.html", "setup": None, "done": None,
+             "task": "This is a city's website. On the home page, look at what is new. Then open the story about the heat "
+                     "wave, find out what the scientists say caused it, and read the other news on that page too."},
+    "tickets": {"start": "tickets.html", "setup": None, "done": None,
+                "task": "You want to go to the Obelisks concert with one other adult. Find out the date, what two good seats "
+                        "cost, and which phone number to call for tickets. Also check the conditions for buying them."},
+    "survey": {"start": "survey.html", "setup": None, "done": "survey.php?sent",
+               "task": "Take part in this week's survey: your favourite park is Central Park and the greenest city is New "
+                       "Delhi. Also ask for the free newsletter, using your own name and the email address "
+                       "reader@example.com. Then send the survey."},
+}
+W3C_PROBLEMS = ROOT / "evals" / "w3c_problems.json"
+
 SITES = {"shop": {"dir": DEMO_DIR, "scenarios": DEMO_SCENARIOS},
-         "clinic": {"dir": ROOT / "demo_clinic", "scenarios": CLINIC_SCENARIOS}}
+         "clinic": {"dir": ROOT / "demo_clinic", "scenarios": CLINIC_SCENARIOS},
+         # A site built and documented by W3C, not by this project (see w3c_site.py): the broken and the repaired version.
+         "w3c-before": {"w3c": "before", "scenarios": W3C_SCENARIOS, "bugs": W3C_PROBLEMS},
+         "w3c-after": {"w3c": "after", "scenarios": W3C_SCENARIOS, "bugs": W3C_PROBLEMS}}
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
@@ -72,6 +91,8 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
 
 def serve_demo(port: int, site: str = "shop") -> str:
+    if "w3c" in SITES[site]:
+        return w3c_site.serve(port, SITES[site]["w3c"])
     handler = functools.partial(_QuietHandler, directory=str(SITES[site]["dir"]))
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -99,7 +120,8 @@ def main() -> None:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--url", help="Website to test")
     src.add_argument("--demo", action="store_true", help="Serve and test a bundled demo site")
-    ap.add_argument("--site", choices=list(SITES), default="shop", help="Demo only: the shop, or the clinic booking site")
+    ap.add_argument("--site", choices=list(SITES), default="shop", help="Demo only: the shop, the clinic booking site, "
+                    "or W3C's demo city site before / after its repairs (first run: python -m personatest.w3c_site)")
     ap.add_argument("--task", help="What each persona should try to do")
     ap.add_argument("--personas", default="all", help="Comma-separated keys: senior,screen_reader,impatient_mobile,low_english,power_user. "
                     "Or a no-persona baseline on its own: 'generic' (one agent) or 'generic5' (five sessions, same step limits as the personas)")
@@ -115,7 +137,7 @@ def main() -> None:
     ap.add_argument("--no-open", action="store_true", help="Don't open the report when finished")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--scenario", help="Demo only: which task to test (shop site: shop, bag, checkout; clinic site: book, time, "
-                    "details). Defaults to the full journey. 'all' runs every task, each in its own sub-folder")
+                    "details; W3C site: news, tickets, survey). Defaults to the full journey. 'all' runs every task, each in its own sub-folder")
     args = ap.parse_args()
 
     if args.demo:

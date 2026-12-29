@@ -20,6 +20,7 @@ from playwright.sync_api import sync_playwright
 from .personas import Persona
 
 MAX_ELEMENTS = 120
+SR_PART_CHARS = 6000  # how much of a page the screen reader reads per turn
 MOBILE_UA = (
     "Mozilla/5.0 (Linux; Android 11; Redmi 9A) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -111,7 +112,11 @@ OBSERVE_JS = r"""
       else role = 'clickable ' + tag;
     }
     let options = [];
-    if (tag === 'select') options = Array.from(el.options).map(o => clean(o.text)).slice(0, 20);
+    if (tag === 'select') {
+      const all = Array.from(el.options).map(o => clean(o.text));
+      options = all.slice(0, 20);
+      if (all.length > 20) options.push(`... and ${all.length - 20} more, up to "${all[all.length - 1]}"`);
+    }
     out.push({
       id, tag, role, type: el.type || '',
       name: accName(el), text: visibleText(el),
@@ -173,8 +178,35 @@ class Observation:
     elements: list[dict]
 
 
-def _truncate(s: str, n: int) -> str:
-    return s if len(s) <= n else s[:n] + "\n... (rest of page not read)"
+def _parts(s: str, n: int) -> list[str]:
+    """Splits text into parts of at most n characters, between lines where possible."""
+    parts, part = [], ""
+    for line in s.split("\n"):
+        while len(line) > n:  # one very long line: cut it
+            if part:
+                parts.append(part)
+                part = ""
+            parts.append(line[:n])
+            line = line[n:]
+        if part and len(part) + 1 + len(line) > n:
+            parts.append(part)
+            part = line
+        else:
+            part = f"{part}\n{line}" if part else line
+    return parts + [part] if part or not parts else parts
+
+
+# Marks the current document, so that a new page (even one at the same address) can be told apart, and says which
+# text an in-page link such as "Skip to content" jumped to.
+SR_POSITION_JS = """() => {
+  window.__ptDoc = window.__ptDoc || String(Math.random());
+  let jump = '';
+  if (location.hash.length > 1) {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target) jump = (target.innerText || '').trim().split('\\n')[0].trim().slice(0, 60);
+  }
+  return {doc: window.__ptDoc, hash: location.hash, jump};
+}"""
 
 
 class BrowserSession:
@@ -184,6 +216,8 @@ class BrowserSession:
         self.init_script = init_script  # JavaScript run before every page, e.g. to start with items in the bag
         self.elements: dict[int, dict] = {}
         self.last_load_seconds: float | None = None
+        self.sr_part, self.sr_parts = 0, 1  # screen reader: which part of a long page is being read
+        self._sr_doc = self._sr_hash = ""
         self._pw = self.browser = self.context = self.page = None
 
     def __enter__(self) -> "BrowserSession":
@@ -273,7 +307,7 @@ class BrowserSession:
             text = (
                 head
                 + "\nSCREEN READER - page content (accessibility tree):\n"
-                + _truncate(tree, 6000)
+                + self._read_part(tree)
                 + "\n\nCONTROLS YOU CAN REACH WITH THE KEYBOARD (refer to them by number):\n"
                 + ("\n".join(lines) or "(none)")
             )
@@ -309,6 +343,37 @@ class BrowserSession:
         )
         image = self._screenshot(badges=[e["id"] for e in visible])
         return Observation(text, image, els)
+
+    @staticmethod
+    def _similar_options(loc, wanted: str) -> str:
+        """Only 20 options of a long list are shown, so say which others contain a word the person asked for."""
+        options = [" ".join(o.split()) for o in loc.locator("option").all_text_contents()]
+        if len(options) <= 20:
+            return ""
+        words = [w for w in wanted.lower().replace(",", " ").split() if len(w) > 2]
+        close = [o for o in options if any(w in o.lower().replace(",", " ").split() for w in words)][:5]
+        return f" Looking through the list, you see: {'; '.join(close)}." if close else ""
+
+    def _read_part(self, tree: str) -> str:
+        """A page that is too long for one turn is read in parts; scrolling moves between them."""
+        parts = _parts(tree, SR_PART_CHARS)
+        self.sr_parts = len(parts)
+        try:
+            pos = self.page.evaluate(SR_POSITION_JS)
+        except PWError:
+            pos = {"doc": "", "hash": "", "jump": ""}
+        if pos["doc"] != self._sr_doc:
+            self.sr_part, self._sr_hash = 0, ""
+        if pos["hash"] != self._sr_hash and pos["jump"]:
+            self.sr_part = next((n for n, part in enumerate(parts) if pos["jump"] in part), self.sr_part)
+        self._sr_doc, self._sr_hash = pos["doc"], pos["hash"]
+        self.sr_part = min(self.sr_part, len(parts) - 1)
+        if len(parts) == 1:
+            return tree
+        moves = [m for m, ok in (("scroll down to hear the next part", self.sr_part < len(parts) - 1),
+                                 ("scroll up to hear the previous part", self.sr_part > 0)) if ok]
+        return (f"(This is a long page. You are hearing part {self.sr_part + 1} of {len(parts)}: {', '.join(moves)}.)\n"
+                + parts[self.sr_part])
 
     def _screenshot(self, badges: list[int] | None = None, outline: int | None = None) -> bytes:
         try:
@@ -410,9 +475,16 @@ class BrowserSession:
                 try:
                     loc.select_option(value=option, timeout=3000)
                 except PWError:
-                    raise ActionError(f"There is no option '{option}' in that list.") from None
+                    raise ActionError(f"There is no option '{option}' in that list."
+                                      + self._similar_options(loc, option)) from None
             return f"Selected '{option}'."
         if name == "scroll":
+            if self.persona.screen_reader and self.sr_parts > 1:
+                new = self.sr_part + (1 if a.get("direction") == "down" else -1)
+                if not 0 <= new < self.sr_parts:
+                    return f"You are already at the {'end' if new > 0 else 'start'} of the page."
+                self.sr_part = new
+                return f"Your screen reader moves on to part {new + 1} of {self.sr_parts}."
             if self.persona.screen_reader:
                 return "Your screen reader already reads the whole page; scrolling changes nothing."
             dy = 0.8 if a.get("direction") == "down" else -0.8
