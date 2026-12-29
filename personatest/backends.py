@@ -79,7 +79,7 @@ ELEMENT = {"type": "integer", "description": "The element's number from the curr
 TOOLS = [
     {"name": "click", "description": "Click (or tap) an element.", "strict": True,
      "input_schema": _action_schema({"element_id": ELEMENT}, ["element_id"])},
-    {"name": "type_text", "description": "Type text into a text box (replaces what is in it).", "strict": True,
+    {"name": "type_text", "description": "Type text into a text box (replaces what is in it). Selects the box by itself: no click needed first.", "strict": True,
      "input_schema": _action_schema({"element_id": ELEMENT, "text": {"type": "string"}, "press_enter": {"type": "boolean"}},
                                     ["element_id", "text", "press_enter"])},
     {"name": "select_option", "description": "Choose an option in a dropdown list.", "strict": True,
@@ -251,8 +251,8 @@ Reply with exactly ONE JSON object and nothing else. Always include, in this ord
 If your last action did not get you closer to your goal, do something different. If anything on the website confused
 you, slowed you down or did not respond, use report_issue right away. Add the fields the action needs:
 - click: element_id
-- type_text: element_id, text, press_enter (true/false)
-- select_option: element_id, option (the option's visible text)
+- type_text: element_id, text, press_enter (true/false). Selects the box by itself: no click needed first
+- select_option: element_id, option (the option's visible text). Opens the list by itself
 - scroll: direction ("up" or "down")
 - go_back: nothing else
 - wait: seconds (1-10)

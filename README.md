@@ -142,6 +142,7 @@ The default model is `claude-opus-5-5` at `--effort medium`. To reduce cost, use
    ```powershell
    ollama pull qwen2.5vl:3b
    ```
+   With a GPU that has about 22 GB of memory, use `gemma4:26b` instead (add `--model gemma4:26b` when you run): it gave the best results so far, see [Results](#results).
 3. Run with `--provider ollama`:
    ```powershell
    python -m personatest --demo --provider ollama --personas power_user,senior
@@ -256,7 +257,48 @@ axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseli
 
 ### Results
 
-All detection rates below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
+#### Main comparison: same model, same code, three rounds each
+
+Both agent systems ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on all three demo tasks (full purchase, open the bag, check out).
+
+| System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions per round | Time per round |
+|---|---|---|---|---|---|
+| **Five personas** | **3, 5, 3** of 10 | **6, 6, 6** of 10 | 27/45 (60%) | 165-177 | 13-16 min |
+| Single generic agent | 1, 1, 1 of 10 | 2, 2, 2 of 10 | 4/9 (44%) | 41-72 | 4-6 min |
+| axe-core 4.14.1 (deterministic, one run) | 3 of 10 | n/a | n/a | n/a | 14 s |
+
+| Planted bug | Five personas | Generic agent | axe-core |
+|---|---|---|---|
+| B1 Icon-only cart button | R in 1 round‡, m in 2 | | R |
+| B2 Pale "Add to bag" beside a loud promo button | | | R† |
+| B3 Placeholders instead of labels | | | R† |
+| B4 Strict phone format with no hint | | | |
+| B5 Slow, silent spinner | | | |
+| B6 Jargon in buttons and headings | m in 3 | | |
+| B7 Hard-to-close popup | R in 1 round‡, m in 2 | m in 3‡ | |
+| B8 Vague error at the top of the page | R in 3 | R in 3 | |
+| B9 Sizes are not real controls | R in 3 | | |
+| B10 No feedback after "Add to bag" | R in 3 | | |
+
+R = reported by an agent or tool; m = recovered only by the merge step from the step logs. ‡ Borderline: for B7 the items say the popup gets in the way, not that its close button is tiny; for B1 the screen-reader user reported finding no cart button or link at all.
+
+What this shows, and what it does not:
+
+- **Personas found more than one ordinary agent.** B1, B6, B9 and B10 were never found by the generic agent. B9 came from the screen-reader persona, who perceives the page differently.
+- **Part of the gap may be extra attempts.** The five personas took about 2.8 times as many actions in total, and this experiment does not separate that effect.
+- **axe-core and the personas complement each other.** Together they cover 8 of the 10 bugs; axe-core alone catches B2 and B3.
+- **B4 and B5 were missed by everything in this comparison.** Agents blocked by the phone format reported the vague error (B8), but never worked out that the phone number was the cause.
+- **Agents repeat themselves.** The personas filed 387 reports over three rounds, nearly all of them the same few problems. Removing repeats within a session is the clearest next improvement.
+
+**How the model was chosen:** `qwen3.6:27b`, `gemma4:26b` and `qwen3.5:9b` were each tried with thinking on and off, using one persona (Neha) on the three tasks. The rule, fixed before the results were seen, was most tasks completed, then fastest; bugs found played no part. Four settings completed all three tasks and `gemma4:26b` without thinking was the fastest. That is one session per task, so it is a quick filter, not a ranking of models.
+
+**Who checked the matches:** for this comparison an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`.
+
+#### Earlier single runs
+
+These used older versions of the code and only the full-purchase task, so do not compare them with the table above.
+
+The detection rates for the persona runs below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
 
 | Run | Provider and model | Bugs reported | Bugs found after review | Task completion | Time | Cost |
 |---|---|---|---|---|---|---|
@@ -340,7 +382,7 @@ docs/images/      README screenshots
 
 - **Python** with **Playwright** (Chromium; mobile and slow-network emulation via the Chrome DevTools Protocol)
 - **Anthropic Python SDK** (Claude)
-- **Ollama** with `qwen2.5vl:3b` (local vision model)
+- **Ollama** with `qwen2.5vl:3b` or `gemma4:26b` (local vision models)
 - **Pydantic** (structured outputs)
 - Plain HTML, CSS, and JavaScript for the report and the demo shop
 
@@ -349,6 +391,8 @@ docs/images/      README screenshots
 - **Simulated users are not real users.** A language model role-playing a 67-year-old is still more capable than most first-time users, so results should be treated as a lower bound on how confusing a site is.
 - **Screen-reader output is approximate.** The screen-reader persona relies on the browser's accessibility tree and does not reproduce exactly what NVDA or VoiceOver would announce.
 - **Results are non-deterministic.** Outcomes vary between runs; repeat important checks.
+- **Measured on one site.** The detection rates come from a single small demo shop with ten planted bugs, so they do not predict performance on real sites.
+- **Repeated reports.** A stuck persona can report the same problem dozens of times; the merged findings list is the readable version.
 
 ## Responsible use
 
@@ -356,6 +400,8 @@ Only test sites that you own or have permission to test. On third-party sites, r
 
 ## Roadmap
 
+- [ ] Merge repeated reports of the same problem within a session
+- [ ] Compare personas and the generic agent on an equal action budget
 - [ ] Run on every pull request via a GitHub Action and compare reports across versions
 - [ ] Add automated WCAG checks (axe-core) alongside persona findings
 - [ ] GIF replay of each session
