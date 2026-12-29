@@ -277,7 +277,7 @@ axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseli
 
 ### Results
 
-#### Main comparison: equal budgets, same model, same code, three rounds each
+#### Shop: equal budgets, same model, same code, three rounds each
 
 Both teams ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on all three demo tasks (full purchase, open the bag, check out). The five generic agents had the same step limits and checkout details as the personas, but no character, device, slow network or screen reader. Two sessions ran at a time, so clock time is shorter than the 14-16 minutes of added-up session time that `compare.py` prints.
 
@@ -311,6 +311,40 @@ What this shows, and what it does not:
 - **Generic agents found something the personas missed.** They worked out in all three rounds that the phone format was being rejected (B4); the personas reported the vague error (B8) but not its cause.
 - **Personas are not better at finishing tasks.** Completion was about the same (29 and 30 of 45).
 - **The tools complement each other.** All three together cover 8 of the 10 bugs; B5 and B7 were missed by everything.
+
+#### Clinic: does it hold on a site the tool was not built on?
+
+Same model, server, budgets and agent code as the shop comparison, three rounds each, on the clinic's three tasks (book from the home page, choose a time, fill in the details).
+
+| System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions, all rounds | Clock time per round |
+|---|---|---|---|---|---|
+| **Five personas** | **3, 5, 4** of 10 | **4, 7, 5** of 10 | 11/45 (24%) | 689 | 14-16 min |
+| Five generic agents | 3, 3, 2 of 10 | 5, 3, 3 of 10 | 15/45 (33%) | 848 | 16-18 min |
+| axe-core 4.14.1 (deterministic, one run) | 2 of 10 | n/a | n/a | n/a | 7 s |
+
+| Planted bug | Five personas | Five generic agents | axe-core |
+|---|---|---|---|
+| C1 Medical words only | m in 1 | | |
+| C2 Full times look free | R in 3 | R in 3 | |
+| C3 Unlabelled arrow to later days | m in 2 | | R |
+| C4 Paid membership ticked in advance | | | |
+| C5 Month-first date, not explained | R in 3 | R in 3 | |
+| C6 An error empties the form | R in 1 | m in 2 | |
+| C7 Grey Continue button gives no reason | R in 3 | R in 2 | |
+| C8 Terms checkbox is not a real control | | m in 1§ | |
+| C9 Chat bar covers the button on phones | R in 2, m in 1 | | |
+| C10 Late booking fee in pale text | | | R† |
+
+§ The finding calls it "just a clickable div", which leads to the bug, but the tool's own list of controls uses those words. C2 is credited for the symptom ("I clicked 10:00 am and it was not selected"); no agent worked out that the time was full.
+
+What this shows, and what it does not:
+
+- **The personas still led on average, but by less, and not in every round.** They found 5.3 bugs per round against 3.7 (on the shop, 5.3 against 3). In round 1 the generic agents found more, 5 against 4.
+- **Part of the lead is the phone.** C9 can only be seen on a phone, which no generic agent uses. Without the two device-specific bugs (C8 and C9), the averages are 4.3 against 3.3.
+- **The screen-reader persona was stopped by C8 but never named it.** It blamed the Continue button and the membership checkbox. It also saw that the membership was ticked in advance (C4) in every round, but never reported it.
+- **C10 was hardly tested.** Only one of 60 sessions that could have reached the last page did, because the date field (C5) stopped almost everyone.
+- **Reports were repetitive again.** The personas filed 134 reports, and 55 more were blocked as repeats; many of the 134 describe the same date or Continue problem in new words. The generic agents filed 48.
+- All three tools together cover 9 of the 10 bugs; C4 was missed by everything.
 
 #### Effect of blocking repeated reports
 
@@ -428,7 +462,7 @@ docs/images/      README screenshots
 - **Simulated users are not real users.** A language model role-playing a 67-year-old is still more capable than most first-time users, so results should be treated as a lower bound on how confusing a site is.
 - **Screen-reader output is approximate.** The screen-reader persona relies on the browser's accessibility tree and does not reproduce exactly what NVDA or VoiceOver would announce.
 - **Results are non-deterministic.** Outcomes vary between runs; repeat important checks.
-- **Measured on one site.** The detection rates come from a single small demo shop with ten planted bugs, so they do not predict performance on real sites.
+- **Measured on two small demo sites.** Both were built by this project, with ten planted bugs each, so the detection rates do not predict performance on real sites.
 - **Repeat detection is approximate.** It compares words, so a reworded or translated repeat can still slip through. Blocked repeats are kept in `run.json` under `repeats`.
 
 ## Responsible use
@@ -437,7 +471,8 @@ Only test sites that you own or have permission to test. On third-party sites, r
 
 ## Roadmap
 
-- [ ] Test on a second demo site with new planted bugs
+- [ ] Test on a site whose problems were planted or documented by someone else
+- [ ] Group reworded reports of the same problem
 - [ ] Run on every pull request via a GitHub Action and compare reports across versions
 - [ ] Add automated WCAG checks (axe-core) alongside persona findings
 - [ ] GIF replay of each session
