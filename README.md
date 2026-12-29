@@ -263,8 +263,8 @@ Both agent systems ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on al
 
 | System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions per round | Time per round |
 |---|---|---|---|---|---|
-| **Five personas** | **3, 5, 3** of 10 | **6, 6, 6** of 10 | 27/45 (60%) | 165-177 | 13-16 min |
-| Single generic agent | 1, 1, 1 of 10 | 2, 2, 2 of 10 | 4/9 (44%) | 41-72 | 4-6 min |
+| **Five personas** | **3, 4, 3** of 10 | **5, 5, 5** of 10 | 27/45 (60%) | 165-177 | 13-16 min |
+| Single generic agent | 1, 1, 1 of 10 | 1, 1, 1 of 10 | 4/9 (44%) | 41-72 | 4-6 min |
 | axe-core 4.14.1 (deterministic, one run) | 3 of 10 | n/a | n/a | n/a | 14 s |
 
 | Planted bug | Five personas | Generic agent | axe-core |
@@ -275,19 +275,21 @@ Both agent systems ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on al
 | B4 Strict phone format with no hint | | | |
 | B5 Slow, silent spinner | | | |
 | B6 Jargon in buttons and headings | m in 3 | | |
-| B7 Hard-to-close popup | R in 1 round‡, m in 2 | m in 3‡ | |
+| B7 Hard-to-close popup | | | |
 | B8 Vague error at the top of the page | R in 3 | R in 3 | |
 | B9 Sizes are not real controls | R in 3 | | |
 | B10 No feedback after "Add to bag" | R in 3 | | |
 
-R = reported by an agent or tool; m = recovered only by the merge step from the step logs. ‡ Borderline: for B7 the items say the popup gets in the way, not that its close button is tiny; for B1 the screen-reader user reported finding no cart button or link at all.
+R = reported by an agent or tool; m = recovered only by the merge step from the step logs. ‡ Borderline: the screen-reader user reported finding no cart button or link at all, which fits a button with no name.
+
+B7 counts only if an item says the popup is hard to close. Both systems complained in every round that the popup appeared or got in the way, but none of those items mentioned trouble closing it, so they get no credit.
 
 What this shows, and what it does not:
 
 - **Personas found more than one ordinary agent.** B1, B6, B9 and B10 were never found by the generic agent. B9 came from the screen-reader persona, who perceives the page differently.
 - **Part of the gap may be extra attempts.** The five personas took about 2.8 times as many actions in total, and this experiment does not separate that effect.
-- **axe-core and the personas complement each other.** Together they cover 8 of the 10 bugs; axe-core alone catches B2 and B3.
-- **B4 and B5 were missed by everything in this comparison.** Agents blocked by the phone format reported the vague error (B8), but never worked out that the phone number was the cause.
+- **axe-core and the personas complement each other.** Together they cover 7 of the 10 bugs; axe-core alone catches B2 and B3.
+- **B4, B5 and B7 were missed by everything in this comparison.** Agents blocked by the phone format reported the vague error (B8), but never worked out that the phone number was the cause.
 - **Agents repeat themselves.** The personas filed 387 reports over three rounds, nearly all of them the same few problems. Removing repeats within a session is the clearest next improvement.
 
 **How the model was chosen:** `qwen3.6:27b`, `gemma4:26b` and `qwen3.5:9b` were each tried with thinking on and off, using one persona (Neha) on the three tasks. The rule, fixed before the results were seen, was most tasks completed, then fastest; bugs found played no part. Four settings completed all three tasks and `gemma4:26b` without thinking was the fastest. That is one session per task, so it is a quick filter, not a ranking of models.
@@ -304,12 +306,12 @@ The detection rates for the persona runs below were verified by hand: each match
 |---|---|---|---|---|---|---|
 | Neha only, after the fixes below | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 2/10 (popup, size options) | 0/1 | 18 min | $0 |
 | All five personas | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 3/10 (slow loading, pale "Add to bag", size options) | 0/5 | 79 min | $0 |
-| All five personas | Ollama `qwen2.5vl:7b`, free Kaggle T4 GPU | 4/10 (popup, size options, no feedback after "Add to bag", pale "Add to bag"\*) | merge step failed (fixed since) | 0/5 | 9 min | $0 |
+| All five personas | Ollama `qwen2.5vl:7b`, free Kaggle T4 GPU | 3/10 (size options, no feedback after "Add to bag", pale "Add to bag"\*) | merge step failed (fixed since) | 0/5 | 9 min | $0 |
 | Baseline: axe-core 4.14.1 | none (rule-based) | 3/10 (icon-only cart button, pale "Add to bag"†, unlabelled payment dropdown†) | n/a | n/a | 14 s | $0 |
-| Baseline: single generic agent | Ollama `qwen2.5vl:3b`, laptop CPU | 1/10 (popup\*) | 1/10 | 0/1 | 24 min | $0 |
+| Baseline: single generic agent | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 0/10 | 0/1 | 24 min | $0 |
 | All five personas | Claude `claude-opus-5-5` | *Pending* | | | | |
 
-\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain. For the generic agent, it said a promotional offer was showing instead of the products, but not that the popup was hard to close.
+\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain.
 
 † Partial match, given full credit (see [Baselines](#baselines)).
 
@@ -317,14 +319,14 @@ The generic agent ran on newer code than the five-persona runs above (it is also
 
 In the five-persona run, Riya's session terminated at step 11 due to a race between page navigation and screen capture; this has since been fixed. The local 3B judge agreed with the manual review on only 40–50% of bugs, mostly by crediting bugs that no persona had found, so local scores should always be verified by hand.
 
-On the Kaggle GPU the 7B model took about 5 seconds per step instead of about 80 on the laptop CPU, and it reported 10 issues itself where the 3B model reported 2. The 7B judge agreed with the hand check on 7 of 10 bugs. Riya, on the slow phone connection, gave up before her first action ("I couldn't wait for the page to load"): a realistic reaction to the slow, silent spinner (B5), but she reported no issue, so it does not count. The step that merges findings failed on this run; it now shortens repeated steps, retries once, and can be re-run on a finished run with `python -m personatest.summarize runs/<run folder>`.
+On the Kaggle GPU the 7B model took about 5 seconds per step instead of about 80 on the laptop CPU, and it reported 10 issues itself where the 3B model reported 2. The 7B judge agreed with the hand check on 6 of 10 bugs. Riya, on the slow phone connection, gave up before her first action ("I couldn't wait for the page to load"): a realistic reaction to the slow, silent spinner (B5), but she reported no issue, so it does not count. The step that merges findings failed on this run; it now shortens repeated steps, retries once, and can be re-run on a finished run with `python -m personatest.summarize runs/<run folder>`.
 
 ### Findings from local-model runs
 
 1. **Small models copy their own past replies.** Given the full conversation history, the 3B model repeated the same thought and action ("type 'blue cotton t-shirt' in Search") for 12 steps, ignoring feedback that nothing had changed. Rebuilding a single fresh prompt each turn from a compact action log resolved this: reasoning began responding to the page, and frustration ratings began to vary.
 2. **Agents must be told when they are looping.** The agent loop now appends "Nothing visible changed" and "You have repeated the same actions" to action results ([agent.py](personatest/agent.py)).
 3. **A 3B model can navigate but rarely reports problems.** The model encountered the planted bugs (clicking size M eight times while noting "I'm not sure which one") but almost never called `report_issue`. The merger step recovers some of these from the logs, which is why both figures are reported.
-4. **Model size and hardware matter more than prompt tweaks.** Moving from the 3B model on a laptop CPU to the 7B model on a free GPU made runs about 15 times faster per step and took reported bugs from 0 to 4 of 10, with no code changes.
+4. **Model size and hardware matter more than prompt tweaks.** Moving from the 3B model on a laptop CPU to the 7B model on a free GPU made runs about 15 times faster per step and took reported bugs from 0 to 3 of 10, with no code changes.
 5. **Judges must themselves be evaluated.** Asking the small judge about all bugs at once produced unusable output; asking about one bug at a time produced answers, but overly generous ones. This motivated the manual labels and the agreement score in [evals/score_run.py](evals/score_run.py).
 
 ## Testing
