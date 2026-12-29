@@ -37,7 +37,7 @@ from personatest.env import load_env  # noqa: E402
 from personatest.llm import DEFAULT_MODELS, structured  # noqa: E402
 
 load_env()
-BUGS_BY_SITE = {site: json.loads((s["dir"] / "planted_bugs.json").read_text(encoding="utf-8")) for site, s in SITES.items()}
+BUGS_BY_SITE = {site: json.loads((s["bugs"] if "bugs" in s else s["dir"] / "planted_bugs.json").read_text(encoding="utf-8")) for site, s in SITES.items()}
 
 
 def run_files(run_dir: Path) -> list[Path]:

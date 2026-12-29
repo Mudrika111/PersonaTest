@@ -282,7 +282,9 @@ class PersonaAgent:
                             self.log(f"  [{persona.key}] {actions:02d} {call.name} {args} | frustration {frustration} | {a.get('thought', '')}")
                             before = obs
                             obs = br.observe()
-                            history.append((call.name, json.dumps(args, sort_keys=True), br.page.url))
+                            # Reading on through a long page is progress, not repetition.
+                            where = br.page.url + (f" part {br.sr_part}" if br.sr_parts > 1 else "")
+                            history.append((call.name, json.dumps(args, sort_keys=True), where))
                             result += loop_feedback(history, changed=obs.text != before.text,
                                                     looks_changed=obs.image != before.image)
                             results.append(Result(call, result + "\n\n" + obs.text, obs.image))

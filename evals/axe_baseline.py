@@ -29,7 +29,9 @@ from playwright.sync_api import Page, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from personatest.__main__ import BAG_SETUP, CLINIC_SETUP, SITES, serve_demo  # noqa: E402
+from score_run import BUGS_BY_SITE  # noqa: E402
 from personatest.agent import Issue, PersonaRun  # noqa: E402
 
 AXE_JS = Path(__file__).resolve().parent / "vendor" / "axe-core" / "axe.min.js"
@@ -50,6 +52,23 @@ AXE_TO_BUG = {
         ("button-name", ".next"): "C3",
         ("color-contrast", ".fee"): "C10",
     },
+    # W3C's site. Partial: axe sees that the newsletter boxes have no labels, not that their order is confusing (W34).
+    # Repeated frames, spacer pictures and missing landmarks are real violations, but not among W3C's notes.
+    "w3c-before": {
+        ("image-alt", 'img[src$="teaser_right1.jpg"]'): "W2",
+        **{("link-name", f'.story:nth-child({n}) > span > a[href$="news.html"][onfocus="blur();"]'): "W7" for n in (1, 2, 3)},
+        ("image-alt", 'p:nth-child(1) > img[border="0"]'): "W21",
+        **{("color-contrast", t + ' > b > font[color="41545D"]'): "W26" for t in (
+            *(f'table[width="250px"] > tbody > tr[bgcolor="#A9B8BF"] > td:nth-child({n})' for n in (1, 2)),
+            *(f'.prices > tbody > tr[bgcolor="#A9B8BF"]:nth-child(1) > td:nth-child({n})' for n in (1, 2)),
+            *(f"td:nth-child({n})" for n in (3, 4, 5)), 'tr[bgcolor="#A9B8BF"]:nth-child(7) > td[colspan="5"]')},
+        **{("label", f'input[value="{n}"]'): "W31" for n in range(1, 7)},
+        ("select-name", 'select[name="cc"]'): "W32",
+        **{("label", t): "W34" for t in ("#em", "#n", "#ev", 'input[value="mr"]', 'input[value="mrs"]')},
+    },
+    # On the repaired version a match is a repaired problem reported again. W3C gave the city list a title; axe wants a
+    # visible label.
+    "w3c-after": {("label-title-only", "#cc"): "W32"},
 }
 
 RUN_JS = """async () => {
@@ -123,7 +142,18 @@ def walk_clinic(browser, base: str, size: tuple[int, int]):
     ctx.close()
 
 
-WALKS = {"shop": walk_shop, "clinic": walk_clinic}
+def walk_w3c(browser, base: str, size: tuple[int, int]):
+    ctx = browser.new_context(viewport={"width": size[0], "height": size[1]})
+    page = ctx.new_page()
+    for name in ("home", "news", "tickets", "survey"):
+        page.goto(f"{base}/{name}.html")
+        yield name, page
+    page.click("#submit")
+    yield "survey, after an error", page
+    ctx.close()
+
+
+WALKS = {"shop": walk_shop, "clinic": walk_clinic, "w3c-before": walk_w3c, "w3c-after": walk_w3c}
 
 
 def run_axe(base: str, site: str = "shop") -> tuple[PersonaRun, list[dict], dict[str, list[str]]]:
@@ -178,7 +208,7 @@ def main() -> None:
     print(f"{run.persona_name}: {len(run.issues)} distinct violations in {run.seconds:.0f}s")
     for i in run.issues:
         print(f"  {i.id:7} {bug_of.get(i.id, '-'):4} {i.title}")
-    print(f"Planted bugs found: {len(labels)}/10 ({', '.join(sorted(labels))})")
+    print(f"Listed problems found: {len(labels)}/{len(BUGS_BY_SITE[args.site])} ({', '.join(sorted(labels))})")
     print(f"\nSaved {out_dir}. Compare with other runs: python evals/compare.py {out_dir} runs/<another run>")
 
 

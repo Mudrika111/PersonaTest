@@ -406,6 +406,8 @@ python tests/test_agent_loop.py     # Real agent loop against a mock Claude API;
 python tests/test_ollama_backend.py # Same loop against a mock Ollama server; validates the JSON protocol and context trimming
 python tests/test_baselines.py      # axe-core on the demo shop, the generic agent's prompts, and the comparison table
 python tests/test_clinic_site.py    # Every planted bug on the clinic site, and that its tasks can still be finished
+python tests/test_long_pages.py     # The screen reader hears long pages in parts; long dropdown lists are not cut off silently
+python tests/test_w3c_site.py       # W3C's demo site as served for testing (skipped until `python -m personatest.w3c_site` has downloaded it)
 ```
 
 ## Project structure
@@ -420,6 +422,7 @@ personatest/
   env.py          Loads the API key from .env
   summarize.py    Merges all personas' issues into prioritised findings
   report.py       HTML report generation
+  w3c_site.py     Downloads W3C's Before and After Demonstration and serves it locally for testing
   __main__.py     Command-line interface
 demo_site/        Demo shop with planted bugs and answer key
 demo_clinic/      Demo clinic booking site with planted bugs and answer key

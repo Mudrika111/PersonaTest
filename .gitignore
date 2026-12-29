@@ -9,3 +9,6 @@ __pycache__/
 
 # Run output (screenshots, reports); README screenshots live in docs/images
 runs/
+
+# W3C's demo site: downloaded by personatest/w3c_site.py, not ours to redistribute
+w3c_demo/

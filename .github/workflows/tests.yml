@@ -23,3 +23,5 @@ jobs:
           python tests/test_ollama_backend.py
           python tests/test_baselines.py
           python tests/test_clinic_site.py
+          python tests/test_long_pages.py
+          python tests/test_w3c_site.py
