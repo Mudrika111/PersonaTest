@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path
 
 from .agent import PersonaRun
-from .personas import PERSONAS
+from .personas import GENERIC, PERSONAS
 
 OUTCOME_STYLE = {
     "completed": ("Completed", "#15803d", "#dcfce7"),
@@ -34,6 +34,9 @@ details{background:#fff;border:1px solid #e2e8f0;border-radius:10px;margin:12px 
 .bar span{display:block;height:6px;border-radius:3px}.issue{background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:8px 10px;margin-top:8px;font-size:14px}
 code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:13px}
 """
+
+
+KNOWN = {**PERSONAS, GENERIC.key: GENERIC}
 
 
 def _rel(path: str | None, base: Path) -> str | None:
@@ -77,7 +80,7 @@ def write_report(out_dir: Path, url: str, task: str, model: str, runs: list[Pers
     parts.append("<div class='grid'>")
     for r in runs:
         label, fg, bg = OUTCOME_STYLE.get(r.outcome, OUTCOME_STYLE["error"])
-        max_steps = PERSONAS[r.persona_key].max_steps if r.persona_key in PERSONAS else "?"
+        max_steps = KNOWN[r.persona_key].max_steps if r.persona_key in KNOWN else "?"
         parts.append(
             f"<div class='card'><h3>{escape(r.persona_name)}</h3><div class='tag'>{escape(r.tagline)}</div>"
             f"<div style='margin-top:8px'>{_pill(label, fg, bg)}</div>"
@@ -91,7 +94,7 @@ def write_report(out_dir: Path, url: str, task: str, model: str, runs: list[Pers
         parts.append(f"<div class='summary'>{escape(findings.overall_summary)}</div>")
         for f in findings.findings:
             fg, bg = SEV_STYLE.get(f.severity, SEV_STYLE["minor"])
-            who = ", ".join(PERSONAS[k].name if k in PERSONAS else k for k in f.personas_affected)
+            who = ", ".join(KNOWN[k].name if k in KNOWN else k for k in f.personas_affected)
             parts.append(
                 f"<div class='finding' style='border-left-color:{fg}'><h4>{_pill(f.severity, fg, bg)} {escape(f.title)}</h4>"
                 f"<p>{escape(f.what_happens)}</p><p><b>Fix:</b> {escape(f.recommendation)}</p>"

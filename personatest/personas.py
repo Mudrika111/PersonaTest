@@ -23,6 +23,8 @@ class Persona:
     # Chrome DevTools network emulation, or None for a normal connection.
     network: dict | None = None
     max_steps: int = 25
+    # False only for the evaluation baseline: a plain tester agent with no character to play.
+    role_play: bool = True
 
 
 SLOW_3G = {"latency": 400, "downloadThroughput": 50 * 1024, "uploadThroughput": 20 * 1024}
@@ -113,11 +115,30 @@ PERSONAS: dict[str, Persona] = {
 }
 
 
+# Evaluation baseline, not a persona: one ordinary "test this website" agent with the same browser, tools and
+# loop, so a comparison shows what the personas add. It gets the largest step limit of any persona and a phone
+# number written with +91 and spaces, so that no planted bug is out of its reach by construction.
+GENERIC = Persona(
+    key="generic",
+    name="Generic agent",
+    tagline="Baseline: one tester agent, no persona",
+    description="",
+    details={"name": "Test User", "phone": "+91 98765 01234", "address": "10 Station Road, Pune", "pincode": "411001"},
+    max_steps=35,
+    role_play=False,
+)
+
+
 def get_personas(keys: str | None) -> list[Persona]:
+    if keys and keys.strip() == GENERIC.key:
+        return [GENERIC]
     if not keys or keys == "all":
         return list(PERSONAS.values())
     chosen = []
     for k in (k.strip() for k in keys.split(",")):
+        if k == GENERIC.key:
+            # The merge step reads all sessions together, so mixing would leak persona findings into the baseline.
+            raise SystemExit("Run the baseline on its own: --personas generic")
         if k not in PERSONAS:
             raise SystemExit(f"Unknown persona '{k}'. Choose from: {', '.join(PERSONAS)}")
         chosen.append(PERSONAS[k])

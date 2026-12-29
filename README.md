@@ -142,6 +142,7 @@ The default model is `claude-opus-5-5` at `--effort medium`. To reduce cost, use
    ```powershell
    ollama pull qwen2.5vl:3b
    ```
+   With a GPU that has about 22 GB of memory, use `gemma4:26b` instead (add `--model gemma4:26b` when you run): it gave the best results so far, see [Results](#results).
 3. Run with `--provider ollama`:
    ```powershell
    python -m personatest --demo --provider ollama --personas power_user,senior
@@ -188,10 +189,11 @@ python -m personatest --demo --preview
 | `--url URL` | Website to test | |
 | `--demo` | Serve and test the bundled demo shop | |
 | `--task TEXT` | What each persona should try to do | |
-| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user` | `all` |
+| `--personas LIST` | Comma-separated keys: `senior`, `screen_reader`, `impatient_mobile`, `low_english`, `power_user`. Or `generic` on its own: the no-persona [baseline](#baselines) | `all` |
 | `--provider` | `claude` or `ollama` | `claude` |
 | `--model` | Model name | `claude-opus-5-5` / `qwen2.5vl:3b` |
 | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` (Claude only) | `medium` |
+| `--think` | Ollama only: let a thinking model reason before each step (slower) | off |
 | `--parallel N` | Number of personas to run concurrently | `1` |
 | `--out DIR` | Output folder for reports | `runs` |
 | `--headed` | Show browser windows | off |
@@ -232,18 +234,86 @@ Because the same bug can be described in many different ways, string matching is
 
 To validate the judge itself, label one run's matches by hand and compare them with `eval.json`.
 
+### Baselines
+
+A detection rate means little on its own, so two simpler tools are scored on the same ten bugs:
+
+| Baseline | Question it answers | How it runs |
+|---|---|---|
+| **axe-core** | Would a free rule-based checker have been enough? | No AI. A script walks it through every page and state of the shop (loading, popup open, item added, failed checkout) on a desktop and a phone screen. |
+| **Single generic agent** | Do the personas add anything over one ordinary agent? | Same model, browser, tools, loop and interviews, but told only to test the site, with no person to play. It gets 35 actions, the most any persona has, and a phone number written with `+91` and spaces, so bug B4 is within its reach. |
+
+```powershell
+python evals/axe_baseline.py                                      # free, about 15 seconds
+python -m personatest --demo --provider ollama --personas generic # or --provider claude
+python evals/compare.py runs/<axe run> runs/<generic run> runs/<five-persona run>
+```
+
+`compare.py` scores each run from its `labels.json`, or from the judge's `eval.json` if there are no labels (marked "judge only"). Compare agent runs only when they use the same model and the same version of the code.
+
+axe-core is deterministic, so its matches are a fixed table in [evals/axe_baseline.py](evals/axe_baseline.py). It gets full credit for two partial matches: for B2 it sees the low contrast but not the competing promo button, and for B3 it sees the unlabelled payment dropdown but accepts placeholders as names for the text boxes.
+
+**Not a like-for-like budget:** five personas have up to 125 actions in total and the generic agent has 35. If the personas win, part of that may come from extra attempts rather than from the personas themselves.
+
 ### Results
 
-All detection rates below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
+#### Main comparison: same model, same code, three rounds each
+
+Both agent systems ran `gemma4:26b` through Ollama on one 22 GB GPU slice, on all three demo tasks (full purchase, open the bag, check out).
+
+| System | Bugs reported, per round | Bugs found after review, per round | Tasks completed | Actions per round | Time per round |
+|---|---|---|---|---|---|
+| **Five personas** | **3, 5, 3** of 10 | **6, 6, 6** of 10 | 27/45 (60%) | 165-177 | 13-16 min |
+| Single generic agent | 1, 1, 1 of 10 | 2, 2, 2 of 10 | 4/9 (44%) | 41-72 | 4-6 min |
+| axe-core 4.14.1 (deterministic, one run) | 3 of 10 | n/a | n/a | n/a | 14 s |
+
+| Planted bug | Five personas | Generic agent | axe-core |
+|---|---|---|---|
+| B1 Icon-only cart button | R in 1 round‡, m in 2 | | R |
+| B2 Pale "Add to bag" beside a loud promo button | | | R† |
+| B3 Placeholders instead of labels | | | R† |
+| B4 Strict phone format with no hint | | | |
+| B5 Slow, silent spinner | | | |
+| B6 Jargon in buttons and headings | m in 3 | | |
+| B7 Hard-to-close popup | R in 1 round‡, m in 2 | m in 3‡ | |
+| B8 Vague error at the top of the page | R in 3 | R in 3 | |
+| B9 Sizes are not real controls | R in 3 | | |
+| B10 No feedback after "Add to bag" | R in 3 | | |
+
+R = reported by an agent or tool; m = recovered only by the merge step from the step logs. ‡ Borderline: for B7 the items say the popup gets in the way, not that its close button is tiny; for B1 the screen-reader user reported finding no cart button or link at all.
+
+What this shows, and what it does not:
+
+- **Personas found more than one ordinary agent.** B1, B6, B9 and B10 were never found by the generic agent. B9 came from the screen-reader persona, who perceives the page differently.
+- **Part of the gap may be extra attempts.** The five personas took about 2.8 times as many actions in total, and this experiment does not separate that effect.
+- **axe-core and the personas complement each other.** Together they cover 8 of the 10 bugs; axe-core alone catches B2 and B3.
+- **B4 and B5 were missed by everything in this comparison.** Agents blocked by the phone format reported the vague error (B8), but never worked out that the phone number was the cause.
+- **Agents repeat themselves.** The personas filed 387 reports over three rounds, nearly all of them the same few problems. Removing repeats within a session is the clearest next improvement.
+
+**How the model was chosen:** `qwen3.6:27b`, `gemma4:26b` and `qwen3.5:9b` were each tried with thinking on and off, using one persona (Neha) on the three tasks. The rule, fixed before the results were seen, was most tasks completed, then fastest; bugs found played no part. Four settings completed all three tasks and `gemma4:26b` without thinking was the fastest. That is one session per task, so it is a quick filter, not a ranking of models.
+
+**Who checked the matches:** for this comparison an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`.
+
+#### Earlier single runs
+
+These used older versions of the code and only the full-purchase task, so do not compare them with the table above.
+
+The detection rates for the persona runs below were verified by hand: each match proposed by the judge was reviewed, and only correct matches were retained (recorded in `labels.json` in the run folder). *Reported* counts bugs that a persona reported directly; *after review* also includes findings the merger recovered from the step logs.
 
 | Run | Provider and model | Bugs reported | Bugs found after review | Task completion | Time | Cost |
 |---|---|---|---|---|---|---|
 | Neha only, after the fixes below | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 2/10 (popup, size options) | 0/1 | 18 min | $0 |
 | All five personas | Ollama `qwen2.5vl:3b`, laptop CPU | 0/10 | 3/10 (slow loading, pale "Add to bag", size options) | 0/5 | 79 min | $0 |
 | All five personas | Ollama `qwen2.5vl:7b`, free Kaggle T4 GPU | 4/10 (popup, size options, no feedback after "Add to bag", pale "Add to bag"\*) | merge step failed (fixed since) | 0/5 | 9 min | $0 |
+| Baseline: axe-core 4.14.1 | none (rule-based) | 3/10 (icon-only cart button, pale "Add to bag"†, unlabelled payment dropdown†) | n/a | n/a | 14 s | $0 |
+| Baseline: single generic agent | Ollama `qwen2.5vl:3b`, laptop CPU | 1/10 (popup\*) | 1/10 | 0/1 | 24 min | $0 |
 | All five personas | Claude `claude-opus-5-5` | *Pending* | | | | |
 
-\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain.
+\* Borderline match: the persona said the button was "not visible", which fits a pale button but is not certain. For the generic agent, it said a promotional offer was showing instead of the products, but not that the popup was hard to close.
+
+† Partial match, given full credit (see [Baselines](#baselines)).
+
+The generic agent ran on newer code than the five-persona runs above (it is also asked what went wrong when stuck or leaving), so those rows do not show which approach is better.
 
 In the five-persona run, Riya's session terminated at step 11 due to a race between page navigation and screen capture; this has since been fixed. The local 3B judge agreed with the manual review on only 40–50% of bugs, mostly by crediting bugs that no persona had found, so local scores should always be verified by hand.
 
@@ -265,6 +335,7 @@ The test suite requires no API key and runs on every push via GitHub Actions ([.
 python tests/test_browser_flow.py   # Scripted checkout through the browser layer; verifies the planted bugs behave as intended
 python tests/test_agent_loop.py     # Real agent loop against a mock Claude API; validates every request's structure
 python tests/test_ollama_backend.py # Same loop against a mock Ollama server; validates the JSON protocol and context trimming
+python tests/test_baselines.py      # axe-core on the demo shop, the generic agent's prompts, and the comparison table
 ```
 
 ## Project structure
@@ -281,7 +352,7 @@ personatest/
   report.py       HTML report generation
   __main__.py     Command-line interface
 demo_site/        Demo shop with planted bugs and answer key
-evals/            Scoring against the planted bugs
+evals/            Scoring against the planted bugs, baselines, comparison table (axe-core is vendored, MPL-2.0)
 tests/            Tests that require no API key
 docs/images/      README screenshots
 ```
@@ -294,7 +365,7 @@ docs/images/      README screenshots
 | Two model backends behind a common interface: hosted (Claude) and local open-source (Ollama) | [personatest/backends.py](personatest/backends.py) |
 | Constrained decoding: local model replies forced to match a JSON schema | `ACTION_SCHEMA` in backends.py |
 | Context management for small models: each turn is a fresh prompt built from a compact action log, never the model's own past replies | `OllamaBackend._messages` |
-| Loop detection: the agent is notified when nothing changed or when it repeats itself | `loop_feedback` in agent.py |
+| Loop detection: the agent is notified when nothing changed (in the text or the screenshot) or when it repeats itself | `loop_feedback` in agent.py |
 | Stuck and exit interviews: a persona that loops or leaves without finishing is asked what went wrong; for the local model the answer is constrained to a problem report. Answers are labelled so scoring can tell them apart. | `_interview` in agent.py, `ISSUE_SCHEMA` in backends.py |
 | Vision: screenshots as model input | `Observation` in [personatest/browser.py](personatest/browser.py) |
 | Set-of-marks prompting (numbered tags on elements) | `BADGES_JS` in browser.py |
@@ -311,7 +382,7 @@ docs/images/      README screenshots
 
 - **Python** with **Playwright** (Chromium; mobile and slow-network emulation via the Chrome DevTools Protocol)
 - **Anthropic Python SDK** (Claude)
-- **Ollama** with `qwen2.5vl:3b` (local vision model)
+- **Ollama** with `qwen2.5vl:3b` or `gemma4:26b` (local vision models)
 - **Pydantic** (structured outputs)
 - Plain HTML, CSS, and JavaScript for the report and the demo shop
 
@@ -320,6 +391,8 @@ docs/images/      README screenshots
 - **Simulated users are not real users.** A language model role-playing a 67-year-old is still more capable than most first-time users, so results should be treated as a lower bound on how confusing a site is.
 - **Screen-reader output is approximate.** The screen-reader persona relies on the browser's accessibility tree and does not reproduce exactly what NVDA or VoiceOver would announce.
 - **Results are non-deterministic.** Outcomes vary between runs; repeat important checks.
+- **Measured on one site.** The detection rates come from a single small demo shop with ten planted bugs, so they do not predict performance on real sites.
+- **Repeated reports.** A stuck persona can report the same problem dozens of times; the merged findings list is the readable version.
 
 ## Responsible use
 
@@ -327,6 +400,8 @@ Only test sites that you own or have permission to test. On third-party sites, r
 
 ## Roadmap
 
+- [ ] Merge repeated reports of the same problem within a session
+- [ ] Compare personas and the generic agent on an equal action budget
 - [ ] Run on every pull request via a GitHub Action and compare reports across versions
 - [ ] Add automated WCAG checks (axe-core) alongside persona findings
 - [ ] GIF replay of each session

@@ -103,6 +103,40 @@ def test_loop_feedback():
     assert "repeated" in loop_feedback([a, b, a, b], changed=True)
     assert "Nothing visible changed" in loop_feedback([a], changed=False)
     assert loop_feedback([a, b, c], changed=True) == ""
+    # A change that shows only in the picture must not be reported as "nothing changed".
+    note = loop_feedback([a], changed=False, looks_changed=True)
+    assert "something small changed" in note and "Nothing visible" not in note
+
+
+def test_log_names_elements():
+    from personatest.backends import Result, ToolCall
+    b = OllamaBackend("m")
+    b.start("s", "t", 'Yellow numbers:\n[1] link "Home"\n[12] button "Add to bag"', None)
+    b.add_results([Result(ToolCall("1", "click", {"element_id": 12}), "Clicked.\n\n[1] link \"Next page\"")])
+    b.add_results([Result(ToolCall("2", "click", {"element_id": 1}), "Clicked.\n\n[1] link \"Other\"")])
+    assert 'You clicked [12] button "Add to bag".' in b.log[0], b.log
+    assert 'You clicked [1] link "Next page".' in b.log[1], "must name the element on the screen where it was clicked"
+
+
+def test_thinking_is_only_sent_to_models_that_support_it():
+    server = start_fake([{"a": 1}, {"a": 1}])
+    llm.ollama_chat("plain", [])
+    llm.THINK["thinker"] = True
+    llm.ollama_chat("thinker", [])
+    del llm.THINK["thinker"]
+    assert "think" not in REQUESTS[0] and REQUESTS[0]["options"]["num_predict"] == 4096
+    assert REQUESTS[1]["think"] is True and REQUESTS[1]["options"]["num_predict"] == 8192
+    server.shutdown()
+
+
+def test_endless_reporting_is_stopped():
+    report = {"thought": "x", "frustration": 1, "action": "report_issue", "issue_title": "Again", "issue_details": "d",
+              "severity": "minor", "category": "clarity", "element_id": 0}
+    server = start_fake([report] * 10)
+    persona = Persona(key="tester", name="Test, 30", tagline="t", description="A tester.", details={"name": "T"}, max_steps=2)
+    run = PersonaAgent(lambda: OllamaBackend("m"), log=lambda *_: None).run(persona, SITE, "Buy", Path(tempfile.mkdtemp()))
+    assert run.outcome == "ran_out_of_patience" and len(REQUESTS) == 7, (run.outcome, run.error, len(REQUESTS))
+    server.shutdown()
 
 
 def test_stuck_and_exit_interviews():
@@ -157,7 +191,8 @@ def test_reaching_done_page_completes():
 
 
 if __name__ == "__main__":
-    for t in (test_ollama_loop, test_loop_feedback, test_stuck_and_exit_interviews, test_false_completion_is_refused,
+    for t in (test_ollama_loop, test_loop_feedback, test_log_names_elements,
+              test_thinking_is_only_sent_to_models_that_support_it, test_endless_reporting_is_stopped, test_stuck_and_exit_interviews, test_false_completion_is_refused,
               test_reaching_done_page_completes):
         t()
         print("PASS", t.__name__)
