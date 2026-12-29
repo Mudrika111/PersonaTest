@@ -361,7 +361,7 @@ Reports became far easier to read, but the number of bugs found barely changed. 
 
 **How the model was chosen:** `qwen3.6:27b`, `gemma4:26b` and `qwen3.5:9b` were each tried with thinking on and off, using one persona (Neha) on the three tasks. The rule, fixed before the results were seen, was most tasks completed, then fastest; bugs found played no part. Four settings completed all three tasks and `gemma4:26b` without thinking was the fastest. That is one session per task, so it is a quick filter, not a ranking of models.
 
-**Who checked the matches:** for these comparisons an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`.
+**Who checked the matches:** for these comparisons an AI assistant (Claude) read all the reports and findings and matched them to the planted bugs; the matches are in each run's `labels.json`. The project's author then reviewed the seven closest calls (C1, C2, C8 and C9 on the clinic; B1, B2 and B4 on the shop) against the exact report text and accepted all seven. The other matches have not been checked by a person.
 
 #### Earlier single runs
 
